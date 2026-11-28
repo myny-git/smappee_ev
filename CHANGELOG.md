@@ -118,6 +118,9 @@ where the bug report, testing notes or design discussion can be found.
   server error or Dashboard maintenance) is logged once at info level instead
   of as an error. Rejected or malformed answers are still logged as errors.
   Older Home Assistant versions log as before.
+- An unload that fails because a platform could not be unloaded, and a config
+  entry created by a newer release, now show a translated reason on the
+  integration card instead of a generic error.
 
 ### Diagnostics
 

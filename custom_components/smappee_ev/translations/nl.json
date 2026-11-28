@@ -127,6 +127,12 @@
     },
     "reauth_required": {
       "message": "Smappee heeft de opgeslagen inloggegevens geweigerd. Meld de Smappee EV-integratie opnieuw aan om verder te gaan."
+    },
+    "config_entry_version_too_new": {
+      "message": "Deze configuratie heeft versie {version} en is gemaakt door een nieuwere Smappee EV-release. Deze release ondersteunt tot versie {supported_version}. Werk Smappee EV bij of zet een back-up terug."
+    },
+    "unload_failed": {
+      "message": "Niet alle Smappee EV-platformen konden worden gestopt. Herstart Home Assistant om de integratie volledig te stoppen."
     }
   },
   "services": {

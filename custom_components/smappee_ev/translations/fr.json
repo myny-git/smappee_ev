@@ -127,6 +127,12 @@
     },
     "reauth_required": {
       "message": "Smappee a refusé les identifiants enregistrés. Réauthentifiez l'intégration Smappee EV pour continuer."
+    },
+    "config_entry_version_too_new": {
+      "message": "Cette configuration a la version {version} et a été créée par une version plus récente de Smappee EV. Cette version prend en charge jusqu'à la version {supported_version}. Mettez à jour Smappee EV ou restaurez une sauvegarde."
+    },
+    "unload_failed": {
+      "message": "Toutes les plateformes Smappee EV n'ont pas pu être déchargées. Redémarrez Home Assistant pour décharger l'intégration."
     }
   },
   "services": {
