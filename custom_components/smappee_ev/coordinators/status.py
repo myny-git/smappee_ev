@@ -15,7 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from ..const import (
     DOMAIN,
@@ -25,6 +25,7 @@ from ..const import (
     MQTT_REAL_POWER_FRESHNESS_TIMEOUT,
 )
 from .freshness import MeasurementFreshness
+from .update_failure import update_failed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -208,11 +209,7 @@ class SmappeeStatusCoordinator(DataUpdateCoordinator[SmappeeStatusData]):
                 resp.raise_for_status()
                 data = _parse_status_data(await resp.json(content_type=None))
         except Exception as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="status_update_failed",
-                translation_placeholders={"error": str(err)},
-            ) from err
+            raise update_failed(err, "status_update_failed") from err
 
         for subsystem, status in data.subsystems.items():
             if (

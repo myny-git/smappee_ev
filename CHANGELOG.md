@@ -114,6 +114,10 @@ where the bug report, testing notes or design discussion can be found.
 - The periodic Dashboard refresh no longer requests the appliance list, which
   the integration never used. A successful answer to only that request could
   delay the next read of the charging station settings by about 30 minutes.
+- From Home Assistant 2026.12, a Smappee outage (no connection, a timeout, a
+  server error or Dashboard maintenance) is logged once at info level instead
+  of as an error. Rejected or malformed answers are still logged as errors.
+  Older Home Assistant versions log as before.
 - An unload that fails because a platform could not be unloaded, and a config
   entry created by a newer release, now show a translated reason on the
   integration card instead of a generic error.
