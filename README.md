@@ -235,13 +235,17 @@ status entity IDs and custom names are migrated in place when upgrading.
 - [openEMS integration](./docs/openEMS.md) - Learn how to use these Home Assistant sensors for openEMS. (under construction)
 - [emhass integration](./docs/emhass.md) - Learn how to use these Home Assistant sensors for emhass. (under construction)
 
+<!-- Home Assistant 2026.12+ leaves the marked sections out of the Marketplace page, which has its own install button. -->
+<!-- ha-marketplace:exclude-start -->
 > ## ⚠️ Important
 >
 > This is a custom integration installed through Marketplace or HACS.
 > Do **not** try to add this repository as an **add-on** in Home Assistant - it won't work that way.
+<!-- ha-marketplace:exclude-end -->
 
 ## 📦 Installation Instructions
 
+<!-- ha-marketplace:exclude-start -->
 ### Step 1. Install the Integration
 
 > [!NOTE]  
@@ -280,6 +284,7 @@ The installation button above also works with Marketplace. See the official
 1. Download the latest release from GitHub.
 2. Copy the `smappee_ev` folder to your Home Assistant `custom_components` directory.
 3. Restart Home Assistant.
+<!-- ha-marketplace:exclude-end -->
 
 ### Step 2. Configure the Integration
 
