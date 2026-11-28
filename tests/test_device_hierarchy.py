@@ -324,8 +324,9 @@ async def test_refused_conversion_keeps_a_regular_device_until_the_next_setup(ha
     regular = registry.async_get(connector.id)
     assert isinstance(regular, dr.DeviceEntry)
     assert regular.via_device_id == station.id
-    assert "stays a regular device" in caplog.text
-    assert "simulated refusal" in caplog.text
+    assert "stays a regular device: Home Assistant refused the conversion" in caplog.text
+    # Home Assistant's message repeats the device info, serials included.
+    assert "simulated refusal" not in caplog.text
 
     # A reload or restart starts the next setup session.
     registry.async_config_entry_unloaded(entry.entry_id)
@@ -371,7 +372,7 @@ async def test_partial_migration_completes_at_the_next_setup(hass, entry, caplog
     assert isinstance(registry.async_get(first.id), dr.ChildDeviceEntry)
     assert isinstance(registry.async_get(second.id), dr.DeviceEntry)
     assert registry.async_get(second.id).via_device_id == station.id
-    assert "conn-b stays a regular device: " in caplog.text
+    assert caplog.text.count("stays a regular device") == 1
 
     # A reload or restart starts the next setup session.
     registry.async_config_entry_unloaded(entry.entry_id)
@@ -389,6 +390,31 @@ async def test_partial_migration_completes_at_the_next_setup(hass, entry, caplog
         item.unique_id: (item.entity_id, item.device_id)
         for item in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     } == entities_before
+
+
+async def test_connector_warnings_mask_serials_and_connector_uuids(hass, entry, caplog):
+    """Users paste logs into issues: no full serial or connector UUID in warnings."""
+    serial = "6230010364"
+    connector_uuid = "7f3c9a2e-5b1d-4e8f-a6c4-0d9e8b7a1f23"
+    registry = dr.async_get(hass)
+    _set_runtime(entry, {serial: [connector_uuid]})
+    registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={_connector_id(serial, connector_uuid)}
+    )
+
+    register_runtime_devices(hass, entry)
+
+    warning = next(
+        record.getMessage()
+        for record in caplog.records
+        if "stays a regular device" in record.message
+    )
+    assert warning == (
+        "Connector device connector:100:200:6230****0364:7f3c****1f23 stays a regular device: "
+        "Home Assistant refused the conversion"
+    )
+    assert serial not in caplog.text
+    assert connector_uuid not in caplog.text
 
 
 async def test_conversion_refused_by_home_assistant_keeps_the_regular_device(hass, entry, caplog):

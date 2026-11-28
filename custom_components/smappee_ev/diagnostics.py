@@ -113,8 +113,32 @@ _STATUS_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 # Leaf keys that hold identifiers or free text, never status.
-_FREE_TEXT_KEY_RE = re.compile(r"uuid|serial|name|label|description|email|address", re.I)
+_FREE_TEXT_KEY_RE = re.compile(
+    r"uuid|serial|name|label|description|email|address"
+    r"|rfid|card|badge|plate|vin|phone|user|owner|token",
+    re.I,
+)
 _MAX_STATUS_TEXT = 64
+# Identifiers the known-value redaction cannot know about: UUIDs, e-mail addresses
+# and long digit runs such as serials or card numbers. ISO timestamps never have
+# more than four digits in a row, so they stay readable.
+_IDENTIFIER_TOKEN_RE = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r"|[^\s@./\[\]]+@[^\s@/\[\]]+"
+    r"|[0-9A-Za-z-]*\d{5,}[0-9A-Za-z-]*",
+    re.IGNORECASE,
+)
+
+
+def _mask_identifier_tokens(value: object) -> object:
+    """Mask identifier-like tokens in exported text, recursively."""
+    if isinstance(value, str):
+        return _IDENTIFIER_TOKEN_RE.sub("**REDACTED**", value)
+    if isinstance(value, list):
+        return [_mask_identifier_tokens(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _mask_identifier_tokens(item) for key, item in value.items()}
+    return value
 
 
 def _is_identifier_key(key: str) -> bool:
@@ -180,10 +204,21 @@ def _payload_schema_info(details: object, sensitive_values: list[object]) -> dic
     key_paths: set[str] = set()
     status_fields: dict[str, object] = {}
     _walk_dashboard_payload(details, "", key_paths, status_fields)
+    # A payload may use an identifier as a key, so paths are redacted like values.
     return {
         "present": True,
-        "key_paths": sorted(key_paths),
-        "status_fields": _redact_nested_text_values(status_fields, sensitive_values),
+        "key_paths": sorted(
+            {
+                str(_mask_identifier_tokens(_redact_text_values(path, sensitive_values)))
+                for path in key_paths
+            }
+        ),
+        "status_fields": {
+            str(_mask_identifier_tokens(_redact_text_values(path, sensitive_values))): (
+                _mask_identifier_tokens(_redact_nested_text_values(value, sensitive_values))
+            )
+            for path, value in status_fields.items()
+        },
     }
 
 

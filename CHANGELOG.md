@@ -84,6 +84,9 @@ where the bug report, testing notes or design discussion can be found.
   and the error explains it. Previously the action failed with an unexplained
   error and no reauthentication was offered.
 - The support grid sensor is shown in whole amperes.
+- Some entity names now use sentence case or an en dash, for example
+  **MQTT connected**, **Min surplus percentage** and **Grid current (L1–L3)**.
+  Entity IDs are unchanged; only names you did not customize look different.
 - The `config_entry_id` field of every action offers a picker for Smappee EV
   config entries.
 - The charging state sensor shows the `Smart` state reported by the charger
@@ -149,7 +152,10 @@ where the bug report, testing notes or design discussion can be found.
   ([#339](https://github.com/myny-git/smappee_ev/issues/339)).
 - Diagnostics list the field names of the Dashboard station and smartdevice
   payloads, with the values of short status-like fields only. Identifiers,
-  names and topics stay out of the export.
+  names and topics stay out of the export. Serial numbers, card numbers, UUIDs
+  and e-mail addresses are also masked when they appear in a field name or in
+  a status text, and fields such as RFID, card, badge, plate, phone, user or
+  owner are never exported as status.
 - Diagnostics count Dashboard requests per endpoint and rate-limit answers,
   without serial numbers or IDs, so the API load of large installations
   becomes visible.
