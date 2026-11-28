@@ -3,6 +3,7 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from homeassistant.exceptions import ConfigEntryError
 import pytest
 
 from custom_components.smappee_ev import async_unload_entry
@@ -13,6 +14,7 @@ from custom_components.smappee_ev.mqtt_setup import setup_mqtt
 from custom_components.smappee_ev.runtime_lifecycle import async_shutdown_runtime_resources
 from custom_components.smappee_ev.topology import assign_connectors
 from tests.factories import make_site_runtime, make_station_runtime
+from tests.helpers import raises_translated
 
 
 class TestErrorHandling:
@@ -345,17 +347,17 @@ class TestErrorHandling:
         entry.runtime_data = RuntimeData(api=MagicMock(), sites={}, mqtt={1: mqtt})
 
         # Mock config entry unload to fail
-        with patch.object(hass.config_entries, "async_unload_platforms", return_value=False):
-            # Call unload_entry
-            result = await async_unload_entry(hass, entry)
+        # A translated reason instead of Home Assistant's generic one.
+        with (
+            patch.object(hass.config_entries, "async_unload_platforms", return_value=False),
+            raises_translated(ConfigEntryError, "unload_failed"),
+        ):
+            await async_unload_entry(hass, entry)
 
-            # Should return False
-            assert result is False
-
-            # Verify runtime_data was not removed
-            assert hasattr(entry, "runtime_data")
-            mqtt.stop.assert_not_awaited()
-            assert entry.runtime_data.shutdown_task is None
+        # The runtime keeps running for the platforms that are still loaded.
+        assert hasattr(entry, "runtime_data")
+        mqtt.stop.assert_not_awaited()
+        assert entry.runtime_data.shutdown_task is None
 
     @pytest.mark.asyncio
     async def test_unload_entry_multiple_entries(self, hass):
