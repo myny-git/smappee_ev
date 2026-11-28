@@ -127,6 +127,12 @@
     },
     "reauth_required": {
       "message": "Smappee rejected the stored credentials. Re-authenticate the Smappee EV integration to continue."
+    },
+    "config_entry_version_too_new": {
+      "message": "This configuration has version {version} and was created by a newer Smappee EV release. This release supports up to version {supported_version}. Update Smappee EV or restore a backup."
+    },
+    "unload_failed": {
+      "message": "Not all Smappee EV platforms could be unloaded. Restart Home Assistant to unload the integration."
     }
   },
   "services": {

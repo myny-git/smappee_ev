@@ -7,7 +7,7 @@ from aiohttp import ClientSession
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -89,14 +89,15 @@ async def async_migrate_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) 
     version = entry.version
     if version > _CONFIG_ENTRY_VERSION:
         # Created by a newer release; its data layout is unknown to this one.
-        _LOGGER.error(
-            "Config entry %s has version %s, but this Smappee EV release supports up to "
-            "version %s. Update the integration or restore a backup",
-            entry.entry_id,
-            version,
-            _CONFIG_ENTRY_VERSION,
+        # Home Assistant normally refuses such an entry before calling this.
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="config_entry_version_too_new",
+            translation_placeholders={
+                "version": str(version),
+                "supported_version": str(_CONFIG_ENTRY_VERSION),
+            },
         )
-        return False
     data = dict(entry.data)
     options = dict(entry.options)
 
@@ -419,9 +420,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
 async def async_unload_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> bool:
     """Unload a config entry."""
     _LOGGER.debug("Unloading config entry: %s", entry.entry_id)
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if not unload_ok:
-        return False
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        # The runtime keeps running for the platforms that are still loaded.
+        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="unload_failed")
 
     try:
         rd = entry.runtime_data

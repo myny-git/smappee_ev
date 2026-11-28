@@ -127,6 +127,12 @@
     },
     "reauth_required": {
       "message": "Smappee hat die gespeicherten Zugangsdaten abgelehnt. Authentifizieren Sie die Smappee EV-Integration erneut, um fortzufahren."
+    },
+    "config_entry_version_too_new": {
+      "message": "Diese Konfiguration hat Version {version} und wurde von einer neueren Smappee EV-Version erstellt. Diese Version unterstützt bis Version {supported_version}. Aktualisieren Sie Smappee EV oder stellen Sie ein Backup wieder her."
+    },
+    "unload_failed": {
+      "message": "Nicht alle Smappee EV-Plattformen konnten entladen werden. Starten Sie Home Assistant neu, um die Integration zu entladen."
     }
   },
   "services": {

@@ -1,8 +1,11 @@
 """Test the Smappee EV integration init module."""
 
+import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -14,6 +17,24 @@ from custom_components.smappee_ev.const import (
     CONF_PASSWORD,
     DOMAIN,
 )
+from tests.helpers import raises_translated
+
+COMPONENT = Path(__file__).parents[1] / "custom_components" / "smappee_ev"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [COMPONENT / "strings.json", *sorted((COMPONENT / "translations").glob("*.json"))],
+    ids=lambda path: path.name,
+)
+def test_config_entry_errors_are_translated(path):
+    """Migration and unload failures show a reason, in every language."""
+    exceptions = json.loads(path.read_text(encoding="utf-8"))["exceptions"]
+
+    version_message = exceptions["config_entry_version_too_new"]["message"]
+    assert "{version}" in version_message
+    assert "{supported_version}" in version_message
+    assert exceptions["unload_failed"]["message"]
 
 
 async def test_cable_lock_upgrade_is_scoped_and_preserves_later_opt_in(hass):
@@ -216,14 +237,15 @@ class TestMigration:
         assert call_kwargs["data"] == {CONF_NEEDS_DASHBOARD_REAUTH: True}
 
 
-async def test_migrate_entry_from_newer_release_fails_without_changes(hass, caplog):
+async def test_migrate_entry_from_newer_release_fails_without_changes(hass):
     """A downgrade must not touch data written by a newer release."""
     data = {CONF_DASHBOARD_REFRESH_TOKEN: "token", "future_key": "value"}
     entry = MockConfigEntry(domain=DOMAIN, version=8, data=data)
     entry.add_to_hass(hass)
 
-    assert await async_migrate_entry(hass, entry) is False
+    with raises_translated(ConfigEntryError, "config_entry_version_too_new") as err:
+        await async_migrate_entry(hass, entry)
 
+    assert err.value.translation_placeholders == {"version": "8", "supported_version": "7"}
     assert entry.version == 8
     assert dict(entry.data) == data
-    assert "supports up to version 7" in caplog.text
