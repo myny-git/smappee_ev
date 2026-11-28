@@ -27,7 +27,9 @@ def async_remove_config_entry_registry_entries(
         entity_registry.async_remove(entity_entry.entity_id)
         entity_count += 1
 
-    device_count = 0
+    # Removing a device also removes its child devices (the connectors), which the
+    # main-device enumeration below does not list.
+    device_count = len(dr.async_child_entries_for_config_entry(device_registry, entry.entry_id))
     for device_entry in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
         device_registry.async_remove_device(device_entry.id)
         device_count += 1

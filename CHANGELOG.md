@@ -14,8 +14,25 @@ where the bug report, testing notes or design discussion can be found.
 - Requires Home Assistant 2026.10 or newer. HACS and Marketplace no longer
   offer this update on older versions; those installations keep the previous
   release.
+- Connectors are now child devices of their charging station. Home Assistant
+  converts them at the first start and cannot convert them back, so **an older
+  release can no longer load the connector entities after this update**. To go
+  back, restore a Home Assistant backup made before updating.
+- An action or automation that targets a charging station device now also
+  reaches the entities of its connectors. Review automations that target a
+  charging station by device. The Smappee EV actions are not affected: they
+  select a config entry, not a device.
 
 ### Devices
+
+- Connectors are shown as parts of their charging station. Disabling or
+  deleting a charging station also disables or deletes its connectors, and a
+  connector without an area of its own follows the station's area. Device IDs,
+  entity IDs, history, the Energy dashboard, user device names, areas and
+  labels are kept. Connector names still include the station name, so entity
+  names stay unambiguous with several charging stations. Service locations,
+  charging stations and the service-status device stay regular devices, and
+  LED entities stay on the charging station.
 
 - Devices are no longer removed automatically after discovery. The unofficial
   Dashboard API can return an incomplete topology, which previously could

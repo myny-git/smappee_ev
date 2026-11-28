@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .const import CONFIGURATION_URL, DOMAIN, MANUFACTURER
+from .device_hierarchy import ConnectorDevicePlan, blocked_connector_conversions, find_child_device
 from .helpers import (
     build_connector_id,
     connector_device_identifier,
@@ -20,6 +22,8 @@ from .helpers import (
     station_device_name,
 )
 from .models.runtime_data import RuntimeData, SmappeeConnectorRuntime, SmappeeEvConfigEntry
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _connector_device_key(connector_uuid: str, info: SmappeeConnectorRuntime) -> tuple[str, str]:
@@ -44,14 +48,32 @@ def _remove_legacy_led_controller_devices(
 
 
 def register_runtime_devices(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> None:
-    """Ensure the registry contains the real Smappee hierarchy."""
+    """Ensure the registry contains the real Smappee hierarchy.
+
+    Sites and charging stations are regular devices; connectors are child devices
+    of their charging station. Converting an existing connector device to a child
+    cannot be undone, so all connectors are validated after the regular devices
+    exist and before the first connector is registered.
+    """
     if hass.config_entries.async_get_entry(entry.entry_id) is None:
         return
     registry = dr.async_get(hass)
     _remove_legacy_led_controller_devices(registry, entry)
-    rd = entry.runtime_data
-    for site_sid, site in (rd.sites or {}).items():
+    plans, reserved_identifiers = _register_sites_and_stations(registry, entry)
+    blocked = blocked_connector_conversions(registry, entry.entry_id, plans, reserved_identifiers)
+    for plan in plans:
+        _register_connector_device(registry, entry, plan, blocked.get(plan.identifier))
+
+
+def _register_sites_and_stations(
+    registry: dr.DeviceRegistry, entry: SmappeeEvConfigEntry
+) -> tuple[list[ConnectorDevicePlan], set[tuple[str, str]]]:
+    """Register site and station devices; return the connectors to register."""
+    plans: list[ConnectorDevicePlan] = []
+    reserved_identifiers: set[tuple[str, str]] = set()
+    for site_sid, site in (entry.runtime_data.sites or {}).items():
         site_identifier = site_device_identifier(site_sid)
+        reserved_identifiers.add(site_identifier)
         gateway_serial = site.gateway_serial
         site_device = registry.async_get_or_create(
             config_entry_id=entry.entry_id,
@@ -73,6 +95,7 @@ def register_runtime_devices(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
             station_client = bucket.station_client
             legacy_serial = getattr(station_client, "serial_id", None) or station_serial
             station_identifiers.add((DOMAIN, f"{site_sid}:{legacy_serial}:{station_uuid}"))
+            reserved_identifiers.update(station_identifiers)
             station_device = registry.async_get_or_create(
                 config_entry_id=entry.entry_id,
                 identifiers=station_identifiers,
@@ -89,19 +112,56 @@ def register_runtime_devices(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
                 if connector_uuid:
                     # Entities label a connector by its number, else its UUID tail.
                     label = build_connector_id(info.connector_client, connector_uuid)
-                registry.async_get_or_create(
-                    config_entry_id=entry.entry_id,
-                    identifiers={
-                        connector_device_identifier(
+                plans.append(
+                    ConnectorDevicePlan(
+                        identifier=connector_device_identifier(
                             site_sid, control_sid, station_serial, connector_key
-                        )
-                    },
-                    manufacturer=MANUFACTURER,
-                    configuration_url=CONFIGURATION_URL,
-                    name=connector_device_name(station_serial, label, bucket.station_name),
-                    model="Connector",
-                    via_device_id=station_device.id,
+                        ),
+                        name=connector_device_name(station_serial, label, bucket.station_name),
+                        parent_device_id=station_device.id,
+                    )
                 )
+    return plans, reserved_identifiers
+
+
+def _register_connector_device(
+    registry: dr.DeviceRegistry,
+    entry: SmappeeEvConfigEntry,
+    plan: ConnectorDevicePlan,
+    blocked_reason: str | None,
+) -> None:
+    """Register a connector as a child device, or keep it as it is when refused."""
+    if blocked_reason is None:
+        try:
+            registry.async_get_or_create_child(
+                config_entry_id=entry.entry_id,
+                identifiers={plan.identifier},
+                name=plan.name,
+                parent_device_id=plan.parent_device_id,
+            )
+        except dr.DeviceInfoError as err:
+            # Home Assistant validates before it changes the registry.
+            blocked_reason = str(err)
+        else:
+            return
+
+    if find_child_device(registry, entry.entry_id, {plan.identifier}) is not None:
+        _LOGGER.warning(
+            "Connector device %s is left unchanged: %s", plan.identifier[1], blocked_reason
+        )
+        return
+    _LOGGER.warning(
+        "Connector device %s stays a regular device: %s", plan.identifier[1], blocked_reason
+    )
+    registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={plan.identifier},
+        manufacturer=MANUFACTURER,
+        configuration_url=CONFIGURATION_URL,
+        name=plan.name,
+        model="Connector",
+        via_device_id=plan.parent_device_id,
+    )
 
 
 def _current_station_device_identifiers(entry: SmappeeEvConfigEntry) -> set[str]:

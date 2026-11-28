@@ -4,11 +4,13 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar, override
 
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, MANUFACTURER, MQTT_REAL_POWER_FRESHNESS_TIMEOUT
 from .coordinator import SmappeeCoordinator, SmappeeSiteCoordinator, SmappeeStationCoordinator
 from .coordinators.freshness import MeasurementFreshness
+from .device_hierarchy import connector_parent_device_id
 from .helpers import build_connector_id, make_device_info, make_unique_id, station_serial
 
 if TYPE_CHECKING:
@@ -103,7 +105,7 @@ class SmappeeBaseEntity(CoordinatorEntity[CoordinatorT]):
 
     @property
     @override
-    def device_info(self) -> DeviceInfo:
+    def device_info(self) -> DeviceInfo | dr.ChildDeviceInfo:
         station_client = getattr(self.coordinator, "station_client", None)
         site_name = _text_attr(self.coordinator, "site_name")
         gateway_serial = _text_attr(self.coordinator, "gateway_serial")
@@ -131,20 +133,54 @@ class SmappeeBaseEntity(CoordinatorEntity[CoordinatorT]):
                 self._station_uuid,
                 connector_label=self._connector_label,
             )
-        return make_device_info(
+        metadata: dict[str, Any] = {
+            "site_name": site_name,
+            "gateway_serial": gateway_serial,
+            "gateway_type": gateway_type,
+            "control_sid": control_sid,
+            "charging_station_serial": charging_station_serial,
+            "station_name": station_name,
+            "station_model": station_model,
+            "connector_key": self._connector_key,
+        }
+        info = make_device_info(
             self._sid,
             self._serial,
             self._station_uuid,
             connector_label=self._connector_label,
             scope=self._device_scope,
-            site_name=site_name,
-            gateway_serial=gateway_serial,
-            gateway_type=gateway_type,
-            control_sid=control_sid,
-            charging_station_serial=charging_station_serial,
-            station_name=station_name,
-            station_model=station_model,
-            connector_key=self._connector_key,
+            **metadata,
+        )
+        if self._device_scope != "connector":
+            return info
+        station_info = make_device_info(
+            self._sid, self._serial, self._station_uuid, scope="station", **metadata
+        )
+        return self._connector_device_info(info, station_info["identifiers"])
+
+    def _connector_device_info(
+        self, info: DeviceInfo, station_identifiers: set[tuple[str, str]]
+    ) -> DeviceInfo | dr.ChildDeviceInfo:
+        """Return connector metadata as a child of the device setup registered as parent.
+
+        Without a platform (outside Home Assistant) or a registered parent, the
+        connector keeps its regular device metadata.
+        """
+        if self.platform is None or self.platform.config_entry is None:
+            return info
+        identifiers = info["identifiers"]
+        parent_device_id = connector_parent_device_id(
+            dr.async_get(self.hass),
+            self.platform.config_entry.entry_id,
+            identifiers,
+            station_identifiers,
+        )
+        if parent_device_id is None:
+            return info
+        return dr.ChildDeviceInfo(
+            identifiers=identifiers,
+            name=info.get("name"),
+            parent_device_id=parent_device_id,
         )
 
     @property

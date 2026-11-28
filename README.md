@@ -38,6 +38,15 @@ improves Dashboard recovery, charging-session handling and control reliability.
 See the [release notes](docs/releases/2026.11.0.md) and [changelog](CHANGELOG.md)
 for all changes and upgrade notes.
 
+## Breaking changes in the 2026.12.x version
+
+> [!CAUTION]
+> Make a Home Assistant backup before updating. Connectors become child devices
+> of their charging station, and Home Assistant cannot convert them back: after
+> this update, an older release can no longer load the connector entities. To
+> go back, restore the backup. Automations that target a charging station by
+> device now also reach its connector entities. See the [changelog](CHANGELOG.md).
+
 ## Breaking changes in the 2026.7.x version
 
 > [!CAUTION]
