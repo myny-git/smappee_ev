@@ -10,8 +10,14 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, MANUFACTURER, MQTT_REAL_POWER_FRESHNESS_TIMEOUT
 from .coordinator import SmappeeCoordinator, SmappeeSiteCoordinator, SmappeeStationCoordinator
 from .coordinators.freshness import MeasurementFreshness
-from .device_hierarchy import connector_parent_device_id
-from .helpers import build_connector_id, make_device_info, make_unique_id, station_serial
+from .device_hierarchy import connector_parent_device_id, connector_shares_station_device
+from .helpers import (
+    build_connector_id,
+    connector_device_identity,
+    make_device_info,
+    make_unique_id,
+    station_serial,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
@@ -41,17 +47,6 @@ def _text_attr(obj: object, name: str) -> str | None:
     if isinstance(value, int):
         return str(value)
     return None
-
-
-def _device_info_field(info: Any, name: str) -> Any:
-    """Return a field of a device info built by this integration.
-
-    DeviceInfo is a TypedDict before Home Assistant 2026.11 and a dataclass from
-    then on, whose dict-style access is deprecated in 2026.12.
-    """
-    if isinstance(info, dict):
-        return info.get(name)
-    return getattr(info, name)
 
 
 type SmappeeEntityCoordinator = SmappeeSiteCoordinator | SmappeeStationCoordinator
@@ -162,37 +157,40 @@ class SmappeeBaseEntity(CoordinatorEntity[CoordinatorT]):
             scope=self._device_scope,
             **metadata,
         )
-        if self._device_scope != "connector":
+        if self._device_scope != "connector" or (
+            self.platform is None or self.platform.config_entry is None
+        ):
+            # Without a platform (outside Home Assistant) there is no registry.
             return info
-        station_info = make_device_info(
-            self._sid, self._serial, self._station_uuid, scope="station", **metadata
+        identity = connector_device_identity(
+            self._sid,
+            self._serial,
+            self._station_uuid,
+            self._connector_label,
+            control_sid=control_sid,
+            charging_station_serial=charging_station_serial,
+            station_name=station_name,
+            connector_key=self._connector_key,
         )
-        return self._connector_device_info(info, _device_info_field(station_info, "identifiers"))
-
-    def _connector_device_info(
-        self, info: DeviceInfo, station_identifiers: set[tuple[str, str]]
-    ) -> DeviceInfo | dr.ChildDeviceInfo:
-        """Return connector metadata as a child of the device setup registered as parent.
-
-        Without a platform (outside Home Assistant) or a registered parent, the
-        connector keeps its regular device metadata.
-        """
-        if self.platform is None or self.platform.config_entry is None:
-            return info
-        identifiers = _device_info_field(info, "identifiers")
+        registry = dr.async_get(self.hass)
+        entry_id = self.platform.config_entry.entry_id
         parent_device_id = connector_parent_device_id(
-            dr.async_get(self.hass),
-            self.platform.config_entry.entry_id,
-            identifiers,
-            station_identifiers,
+            registry, entry_id, identity.identifiers, identity.station_identifiers
         )
-        if parent_device_id is None:
-            return info
-        return dr.ChildDeviceInfo(
-            identifiers=identifiers,
-            name=_device_info_field(info, "name"),
-            parent_device_id=parent_device_id,
-        )
+        if parent_device_id is not None:
+            return dr.ChildDeviceInfo(
+                identifiers=identity.identifiers,
+                name=identity.name,
+                parent_device_id=parent_device_id,
+            )
+        if connector_shares_station_device(
+            registry, entry_id, identity.identifiers, identity.station_identifiers
+        ):
+            # Connector metadata would rename the station device.
+            return make_device_info(
+                self._sid, self._serial, self._station_uuid, scope="station", **metadata
+            )
+        return info
 
     @property
     def _coordinator_available(self) -> bool:

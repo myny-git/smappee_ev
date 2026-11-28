@@ -9,7 +9,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .const import CONFIGURATION_URL, DOMAIN, MANUFACTURER
-from .device_hierarchy import ConnectorDevicePlan, blocked_connector_conversions, find_child_device
+from .device_hierarchy import (
+    ConnectorDevicePlan,
+    blocked_connector_conversions,
+    find_child_device,
+    find_device,
+)
 from .helpers import (
     build_connector_id,
     connector_device_identifier,
@@ -62,7 +67,9 @@ def register_runtime_devices(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
     plans, reserved_identifiers = _register_sites_and_stations(registry, entry)
     blocked = blocked_connector_conversions(registry, entry.entry_id, plans, reserved_identifiers)
     for plan in plans:
-        _register_connector_device(registry, entry, plan, blocked.get(plan.identifier))
+        _register_connector_device(
+            registry, entry, plan, blocked.get(plan.identifier), reserved_identifiers
+        )
 
 
 def _register_sites_and_stations(
@@ -129,6 +136,7 @@ def _register_connector_device(
     entry: SmappeeEvConfigEntry,
     plan: ConnectorDevicePlan,
     blocked_reason: str | None,
+    reserved_identifiers: set[tuple[str, str]],
 ) -> None:
     """Register a connector as a child device, or keep it as it is when refused."""
     if blocked_reason is None:
@@ -145,7 +153,12 @@ def _register_connector_device(
         else:
             return
 
-    if find_child_device(registry, entry.entry_id, {plan.identifier}) is not None:
+    regular = find_device(registry, entry.entry_id, {plan.identifier})
+    if find_child_device(registry, entry.entry_id, {plan.identifier}) is not None or (
+        # Registering the connector would rewrite a site or station device.
+        regular is not None
+        and (regular.id == plan.parent_device_id or regular.identifiers & reserved_identifiers)
+    ):
         _LOGGER.warning(
             "Connector device %s is left unchanged: %s", plan.identifier[1], blocked_reason
         )

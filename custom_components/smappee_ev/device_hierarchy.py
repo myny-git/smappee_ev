@@ -87,6 +87,17 @@ def connector_parent_device_id(
     return station.id if station is not None else None
 
 
+def connector_shares_station_device(
+    registry: dr.DeviceRegistry,
+    config_entry_id: str,
+    connector_identifiers: Iterable[tuple[str, str]],
+    station_identifiers: Iterable[tuple[str, str]],
+) -> bool:
+    """Return whether a connector is registered on the device of its station."""
+    device = find_device(registry, config_entry_id, connector_identifiers)
+    return device is not None and not device.identifiers.isdisjoint(station_identifiers)
+
+
 def blocked_connector_conversions(
     registry: dr.DeviceRegistry,
     config_entry_id: str,

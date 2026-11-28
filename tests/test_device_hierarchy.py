@@ -27,7 +27,8 @@ from custom_components.smappee_ev.device_hierarchy import (
     blocked_connector_conversions,
     connector_parent_device_id,
 )
-from custom_components.smappee_ev.entity import SmappeeBaseEntity, _device_info_field
+from custom_components.smappee_ev.entity import SmappeeBaseEntity
+from custom_components.smappee_ev.helpers import connector_device_identity, make_device_info
 from custom_components.smappee_ev.models.runtime_data import RuntimeData
 from custom_components.smappee_ev.registry import async_remove_config_entry_registry_entries
 from custom_components.smappee_ev.runtime_devices import register_runtime_devices
@@ -335,6 +336,61 @@ async def test_refused_conversion_keeps_a_regular_device_until_the_next_setup(ha
     assert child.parent_device_id == station.id
 
 
+async def test_partial_migration_completes_at_the_next_setup(hass, entry, caplog):
+    """One connector converts, another is refused; the next setup finishes the job."""
+    registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    _set_runtime(entry, {"S1": ["conn-a", "conn-b"]})
+    _site, station, first = _register_previous_release_devices(registry, entry)
+    second = registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={_connector_id("S1", "conn-b")},
+        name="Charger S1 | Connector 2",
+        via_device_id=station.id,
+    )
+    registry.async_update_device(second.id, name_by_user="Back connector")
+    registry.async_config_entry_unloaded(entry.entry_id)
+    for key, device in (("conn-a", first), ("conn-b", second)):
+        entity_registry.async_get_or_create(
+            "sensor", DOMAIN, f"100:S1:uuid-S1:{key}:power", config_entry=entry, device_id=device.id
+        )
+    entities_before = {
+        item.unique_id: (item.entity_id, item.device_id)
+        for item in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    }
+    convert = registry.async_get_or_create_child
+
+    def refuse_second(**kwargs):
+        if _connector_id("S1", "conn-b") in kwargs["identifiers"]:
+            raise dr.DeviceInfoError(DOMAIN, {}, "simulated refusal")
+        return convert(**kwargs)
+
+    with patch.object(registry, "async_get_or_create_child", side_effect=refuse_second):
+        register_runtime_devices(hass, entry)
+
+    assert isinstance(registry.async_get(first.id), dr.ChildDeviceEntry)
+    assert isinstance(registry.async_get(second.id), dr.DeviceEntry)
+    assert registry.async_get(second.id).via_device_id == station.id
+    assert "conn-b stays a regular device: " in caplog.text
+
+    # A reload or restart starts the next setup session.
+    registry.async_config_entry_unloaded(entry.entry_id)
+    register_runtime_devices(hass, entry)
+
+    for device in (first, second):
+        child = registry.async_get(device.id)
+        assert isinstance(child, dr.ChildDeviceEntry)
+        assert child.parent_device_id == station.id
+    assert registry.async_get(second.id).name_by_user == "Back connector"
+    assert {
+        device.id for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
+    } == {_site.id, station.id}
+    assert {
+        item.unique_id: (item.entity_id, item.device_id)
+        for item in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    } == entities_before
+
+
 async def test_conversion_refused_by_home_assistant_keeps_the_regular_device(hass, entry, caplog):
     """Home Assistant refuses to convert a device registered in this setup session."""
     registry = dr.async_get(hass)
@@ -374,6 +430,56 @@ async def test_child_of_another_device_is_left_unchanged(hass, entry, caplog):
     assert unchanged.parent_device_id == other.id
     assert unchanged.name == "Old name"
     assert "is left unchanged" in caplog.text
+
+
+def _station_metadata(registry: dr.DeviceRegistry, entry: MockConfigEntry) -> tuple[object, ...]:
+    site = registry.async_get_device_by_identifier(SITE, entry.entry_id)
+    station = registry.async_get_device_by_identifier(_station_id("S1"), entry.entry_id)
+    assert site is not None
+    assert station is not None
+    return (station.id, station.name, station.model, station.serial_number, station.via_device_id)
+
+
+async def test_connector_sharing_its_station_device_leaves_the_station_intact(hass, entry, caplog):
+    """A blocked connector must not rename its station or link it to itself."""
+    registry = dr.async_get(hass)
+    _set_runtime(entry, {"S1": ["conn-a"]})
+    site = registry.async_get_or_create(config_entry_id=entry.entry_id, identifiers={SITE})
+    registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={_station_id("S1"), _connector_id("S1", "conn-a")},
+        name="Charger S1",
+        model="EV Wall",
+        serial_number="S1",
+        via_device_id=site.id,
+    )
+    registry.async_config_entry_unloaded(entry.entry_id)
+
+    register_runtime_devices(hass, entry)
+
+    station_id, name, model, serial, via = _station_metadata(registry, entry)
+    assert (name, model, serial, via) == ("Charger S1", "EV Wall", "S1", site.id)
+    assert dr.async_entries_for_parent_device(registry, station_id) == []
+    assert "it shares a device with its charging station" in caplog.text
+
+
+async def test_connector_identifier_of_a_station_leaves_the_station_intact(hass, entry, caplog):
+    """A connector identifier that belongs to the station must not rewrite it."""
+    registry = dr.async_get(hass)
+    _set_runtime(entry, {"S1": ["conn-a"]})
+
+    with patch(
+        "custom_components.smappee_ev.runtime_devices.connector_device_identifier",
+        return_value=_station_id("S1"),
+    ):
+        register_runtime_devices(hass, entry)
+
+    station_id, name, model, serial, via = _station_metadata(registry, entry)
+    site = registry.async_get_device_by_identifier(SITE, entry.entry_id)
+    assert site is not None
+    assert (name, model, serial, via) == ("Charger S1", "EV Wall", "S1", site.id)
+    assert dr.async_entries_for_parent_device(registry, station_id) == []
+    assert "a site or charging station uses its identifier" in caplog.text
 
 
 async def test_validation_blocks_every_doubtful_conversion(hass, entry):
@@ -518,18 +624,45 @@ async def test_connector_entity_keeps_a_regular_device_without_a_parent(hass, en
     assert isinstance(registry.async_get(regular.id), dr.DeviceEntry)
 
 
-def test_device_info_fields_are_read_without_dict_access_on_dataclasses():
-    """HA 2026.12 deprecates dict-style access to the DeviceInfo dataclass."""
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"control_sid": "200", "charging_station_serial": "S1", "station_name": "Charger S1"},
+        {},
+    ],
+    ids=["full", "fallbacks"],
+)
+def test_connector_identity_matches_the_device_info(metadata):
+    """Entities find their devices without reading a device info (HA 2026.12)."""
+    identity = connector_device_identity(
+        100, "S1", "uuid-S1", "1", connector_key="conn-a", **metadata
+    )
+    connector = make_device_info(
+        100, "S1", "uuid-S1", "1", scope="connector", connector_key="conn-a", **metadata
+    )
+    station = make_device_info(100, "S1", "uuid-S1", scope="station", **metadata)
 
-    class AttributeOnly:
-        identifiers = {_connector_id("S1", "conn-a")}
+    assert identity.identifiers == connector["identifiers"]
+    assert identity.name == connector["name"]
+    assert identity.station_identifiers == station["identifiers"]
 
-        def __getitem__(self, key):
-            raise AssertionError("dict-style access")
 
-    assert _device_info_field({"name": "Connector"}, "name") == "Connector"
-    assert _device_info_field({}, "name") is None
-    assert _device_info_field(AttributeOnly(), "identifiers") == {_connector_id("S1", "conn-a")}
+async def test_connector_entity_on_the_station_device_does_not_rename_it(hass, entry):
+    """A connector registered on its station's device attaches as the station."""
+    registry = dr.async_get(hass)
+    station = registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={_station_id("S1"), _connector_id("S1", "conn-a")},
+        name="Charger S1",
+        model="EV Wall",
+    )
+
+    registry_entry = await _add_entity(hass, entry, _connector_entity())
+
+    assert registry_entry.device_id == station.id
+    shared = registry.async_get(station.id)
+    assert isinstance(shared, dr.DeviceEntry)
+    assert (shared.name, shared.model) == ("Charger S1", "EV Wall")
 
 
 def test_connector_entity_outside_home_assistant_has_regular_metadata():
