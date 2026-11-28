@@ -16,6 +16,7 @@ from .device_hierarchy import (
     find_device,
 )
 from .helpers import (
+    anonymize_uuid,
     build_connector_id,
     connector_device_identifier,
     connector_device_name,
@@ -36,6 +37,16 @@ def _connector_device_key(connector_uuid: str, info: SmappeeConnectorRuntime) ->
     position = info.connector_position or getattr(info.connector_client, "connector_number", None)
     key = connector_uuid or (f"position:{position}" if position else "unknown")
     return str(key), str(position) if position is not None else str(key)
+
+
+def _masked_identifier(identifier: tuple[str, str]) -> str:
+    """Return a connector identifier for logs, with its serial and connector key masked.
+
+    Users paste logs into issues: like the discovery log lines, keep the location
+    ids and mask the charging station serial and the connector UUID.
+    """
+    kind, site_sid, control_sid, serial, key = (identifier[1].split(":", 4) + [""] * 5)[:5]
+    return ":".join((kind, site_sid, control_sid, anonymize_uuid(serial), anonymize_uuid(key)))
 
 
 def _remove_legacy_led_controller_devices(
@@ -147,9 +158,10 @@ def _register_connector_device(
                 name=plan.name,
                 parent_device_id=plan.parent_device_id,
             )
-        except dr.DeviceInfoError as err:
-            # Home Assistant validates before it changes the registry.
-            blocked_reason = str(err)
+        except dr.DeviceInfoError:
+            # Home Assistant validates before it changes the registry. Its message
+            # repeats the device info, serial numbers included, so it is not logged.
+            blocked_reason = "Home Assistant refused the conversion"
         else:
             return
 
@@ -160,11 +172,15 @@ def _register_connector_device(
         and (regular.id == plan.parent_device_id or regular.identifiers & reserved_identifiers)
     ):
         _LOGGER.warning(
-            "Connector device %s is left unchanged: %s", plan.identifier[1], blocked_reason
+            "Connector device %s is left unchanged: %s",
+            _masked_identifier(plan.identifier),
+            blocked_reason,
         )
         return
     _LOGGER.warning(
-        "Connector device %s stays a regular device: %s", plan.identifier[1], blocked_reason
+        "Connector device %s stays a regular device: %s",
+        _masked_identifier(plan.identifier),
+        blocked_reason,
     )
     registry.async_get_or_create(
         config_entry_id=entry.entry_id,

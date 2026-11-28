@@ -18,6 +18,7 @@ from custom_components.smappee_ev.diagnostics import (
     _mqtt_info,
     _mqtt_routing_info,
     _obfuscate,
+    _payload_schema_info,
     _power_mapping_info,
     _redact_nested_text_values,
     _redact_text_values,
@@ -1133,3 +1134,44 @@ async def test_diagnostics_expose_station_connectivity_evidence_without_identifi
     serialized = json.dumps(diagnostics, default=str)
     for secret in ("STATION001", "connector-device-1", "Jane", "test-uuid/"):
         assert secret not in serialized
+
+
+def test_payload_schema_masks_identifiers_the_redaction_does_not_know():
+    """Unknown serials, card numbers, UUIDs and e-mail addresses never leave as schema."""
+    details = {
+        "6230010364": {"connectionState": "ONLINE"},
+        "status": {
+            "message": "Card 04512345 rejected for jane@example.com",
+            "lastContact": "2026-11-28T10:15:00+00:00",
+            "rfid": "AB12CD34",
+            "badgeOwner": "Jane",
+            "current": "CHARGING",
+            "errorCode": 42,
+        },
+        "devices": {"7f3c9a2e-5b1d-4e8f-a6c4-0d9e8b7a1f23": {"state": "OK"}},
+        "KNOWN-SECRET": {"available": True},
+    }
+
+    info = _payload_schema_info(details, ["KNOWN-SECRET"])
+
+    assert info["status_fields"] == {
+        "**REDACTED**.connectionState": "ONLINE",
+        "status.message": "Card **REDACTED** rejected for **REDACTED**",
+        "status.lastContact": "2026-11-28T10:15:00+00:00",
+        "status.current": "CHARGING",
+        "status.errorCode": 42,
+        "devices.**REDACTED**.state": "OK",
+        "**REDACTED**.available": True,
+    }
+    serialized = json.dumps(info)
+    for secret in (
+        "6230010364",
+        "04512345",
+        "jane@example.com",
+        "AB12CD34",
+        "Jane",
+        "7f3c9a2e",
+        "KNOWN-SECRET",
+    ):
+        assert secret not in serialized
+    assert "status.rfid" in info["key_paths"]
