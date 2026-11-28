@@ -448,9 +448,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
 async def async_remove_config_entry_device(
     hass: HomeAssistant,
     entry: SmappeeEvConfigEntry,
-    device_entry: dr.DeviceEntry,
+    device_entry: dr.AnyDeviceEntry,
 ) -> bool:
     """Allow users to remove only devices that are no longer part of the topology.
+
+    Connectors are child devices; removing a stale charging station also removes
+    its connectors.
 
     Devices are never removed automatically: the unofficial Dashboard API can
     return an incomplete topology, which does not prove that a device is gone.

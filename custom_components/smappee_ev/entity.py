@@ -4,12 +4,20 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar, override
 
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, MANUFACTURER, MQTT_REAL_POWER_FRESHNESS_TIMEOUT
 from .coordinator import SmappeeCoordinator, SmappeeSiteCoordinator, SmappeeStationCoordinator
 from .coordinators.freshness import MeasurementFreshness
-from .helpers import build_connector_id, make_device_info, make_unique_id, station_serial
+from .device_hierarchy import connector_parent_device_id, connector_shares_station_device
+from .helpers import (
+    build_connector_id,
+    connector_device_identity,
+    make_device_info,
+    make_unique_id,
+    station_serial,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
@@ -103,7 +111,7 @@ class SmappeeBaseEntity(CoordinatorEntity[CoordinatorT]):
 
     @property
     @override
-    def device_info(self) -> DeviceInfo:
+    def device_info(self) -> DeviceInfo | dr.ChildDeviceInfo:
         station_client = getattr(self.coordinator, "station_client", None)
         site_name = _text_attr(self.coordinator, "site_name")
         gateway_serial = _text_attr(self.coordinator, "gateway_serial")
@@ -131,21 +139,58 @@ class SmappeeBaseEntity(CoordinatorEntity[CoordinatorT]):
                 self._station_uuid,
                 connector_label=self._connector_label,
             )
-        return make_device_info(
+        metadata: dict[str, Any] = {
+            "site_name": site_name,
+            "gateway_serial": gateway_serial,
+            "gateway_type": gateway_type,
+            "control_sid": control_sid,
+            "charging_station_serial": charging_station_serial,
+            "station_name": station_name,
+            "station_model": station_model,
+            "connector_key": self._connector_key,
+        }
+        info = make_device_info(
             self._sid,
             self._serial,
             self._station_uuid,
             connector_label=self._connector_label,
             scope=self._device_scope,
-            site_name=site_name,
-            gateway_serial=gateway_serial,
-            gateway_type=gateway_type,
+            **metadata,
+        )
+        if self._device_scope != "connector" or (
+            self.platform is None or self.platform.config_entry is None
+        ):
+            # Without a platform (outside Home Assistant) there is no registry.
+            return info
+        identity = connector_device_identity(
+            self._sid,
+            self._serial,
+            self._station_uuid,
+            self._connector_label,
             control_sid=control_sid,
             charging_station_serial=charging_station_serial,
             station_name=station_name,
-            station_model=station_model,
             connector_key=self._connector_key,
         )
+        registry = dr.async_get(self.hass)
+        entry_id = self.platform.config_entry.entry_id
+        parent_device_id = connector_parent_device_id(
+            registry, entry_id, identity.identifiers, identity.station_identifiers
+        )
+        if parent_device_id is not None:
+            return dr.ChildDeviceInfo(
+                identifiers=identity.identifiers,
+                name=identity.name,
+                parent_device_id=parent_device_id,
+            )
+        if connector_shares_station_device(
+            registry, entry_id, identity.identifiers, identity.station_identifiers
+        ):
+            # Connector metadata would rename the station device.
+            return make_device_info(
+                self._sid, self._serial, self._station_uuid, scope="station", **metadata
+            )
+        return info
 
     @property
     def _coordinator_available(self) -> bool:

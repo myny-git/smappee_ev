@@ -6,7 +6,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, NamedTuple
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -186,6 +186,61 @@ def make_site_device_info(
     )
 
 
+def station_device_identifiers(
+    site_sid: int | str,
+    control_sid: int | str,
+    charging_station_serial: str,
+    legacy_identifier: str | None = None,
+) -> set[tuple[str, str]]:
+    """Return the identifiers of a charging station device."""
+    identifiers = {station_device_identifier(site_sid, control_sid, charging_station_serial)}
+    if legacy_identifier:
+        identifiers.add((DOMAIN, legacy_identifier))
+    return identifiers
+
+
+class ConnectorDeviceIdentity(NamedTuple):
+    """How a connector device and the station that contains it are registered."""
+
+    identifiers: set[tuple[str, str]]
+    name: str
+    station_identifiers: set[tuple[str, str]]
+
+
+def connector_device_identity(
+    sid: int,
+    serial: str,
+    station_uuid: str,
+    connector_label: str | None = None,
+    *,
+    control_sid: int | str | None = None,
+    charging_station_serial: str | None = None,
+    station_name: str | None = None,
+    connector_key: str | None = None,
+) -> ConnectorDeviceIdentity:
+    """Return a connector's identifiers and name, and its station's identifiers.
+
+    Missing metadata falls back as in make_device_info, which builds connector
+    metadata from this, so entities find their devices without reading a device info.
+    """
+    resolved_control_sid = control_sid or sid
+    resolved_station_serial = charging_station_serial or serial
+    resolved_connector_key = connector_key or connector_label or "unknown"
+    return ConnectorDeviceIdentity(
+        identifiers={
+            connector_device_identifier(
+                sid, resolved_control_sid, resolved_station_serial, resolved_connector_key
+            )
+        },
+        name=connector_device_name(
+            resolved_station_serial, connector_label or resolved_connector_key, station_name
+        ),
+        station_identifiers=station_device_identifiers(
+            sid, resolved_control_sid, resolved_station_serial, f"{sid}:{serial}:{station_uuid}"
+        ),
+    )
+
+
 def make_station_device_info(
     site_sid: int | str,
     control_sid: int | str,
@@ -196,11 +251,10 @@ def make_station_device_info(
     legacy_identifier: str | None = None,
 ) -> DeviceInfo:
     """Return station metadata; runtime registration owns the device hierarchy."""
-    identifiers = {station_device_identifier(site_sid, control_sid, charging_station_serial)}
-    if legacy_identifier:
-        identifiers.add((DOMAIN, legacy_identifier))
     return DeviceInfo(
-        identifiers=identifiers,
+        identifiers=station_device_identifiers(
+            site_sid, control_sid, charging_station_serial, legacy_identifier
+        ),
         name=station_device_name(charging_station_serial, station_name),
         manufacturer=MANUFACTURER,
         configuration_url=CONFIGURATION_URL,
@@ -253,21 +307,28 @@ def make_device_info(
         # The station serial is not the site's: registration leaves it empty too.
         return make_site_device_info(sid, site_name, gateway_serial, gateway_type)
 
+    if scope == "connector":
+        identity = connector_device_identity(
+            sid,
+            serial,
+            station_uuid,
+            connector_label,
+            control_sid=control_sid,
+            charging_station_serial=charging_station_serial,
+            station_name=station_name,
+            connector_key=connector_key,
+        )
+        return DeviceInfo(
+            identifiers=identity.identifiers,
+            name=identity.name,
+            manufacturer=MANUFACTURER,
+            configuration_url=CONFIGURATION_URL,
+            model="Connector",
+        )
+
     resolved_control_sid = control_sid or sid
     resolved_station_serial = charging_station_serial or serial
     legacy_identifier = f"{sid}:{serial}:{station_uuid}"
-
-    if scope == "connector":
-        resolved_connector_key = connector_key or connector_label or "unknown"
-        return make_connector_device_info(
-            sid,
-            resolved_control_sid,
-            resolved_station_serial,
-            resolved_connector_key,
-            connector_label,
-            station_name,
-        )
-
     return make_station_device_info(
         sid,
         resolved_control_sid,

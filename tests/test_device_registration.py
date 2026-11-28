@@ -114,7 +114,7 @@ async def test_register_runtime_devices_creates_site_station_and_connector_devic
     station = registry.async_get_device_by_identifier(
         (DOMAIN, "station:100:200:STATION-1"), entry.entry_id
     )
-    connector = registry.async_get_device_by_identifier(
+    connector = registry.async_get_child_device_by_identifier(
         (DOMAIN, "connector:100:200:STATION-1:conn-uuid"), entry.entry_id
     )
     assert site is not None
@@ -122,25 +122,31 @@ async def test_register_runtime_devices_creates_site_station_and_connector_devic
     assert connector is not None
     assert (DOMAIN, "100:LEGACY-SERIAL:station-uuid") in station.identifiers
     assert station.via_device_id == site.id
-    assert connector.via_device_id == station.id
+    assert connector.parent_device_id == station.id
 
     # Entity metadata and a subsequent setup must preserve links and device IDs.
     registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         **make_station_device_info(100, 200, "STATION-1"),
     )
-    registry.async_get_or_create(
+    connector_info = make_connector_device_info(100, 200, "STATION-1", "conn-uuid")
+    registry.async_get_or_create_child(
         config_entry_id=entry.entry_id,
-        **make_connector_device_info(100, 200, "STATION-1", "conn-uuid"),
+        identifiers=connector_info["identifiers"],
+        name=connector_info["name"],
+        parent_device_id=station.id,
     )
     assert registry.async_get(station.id).via_device_id == site.id
-    assert registry.async_get(connector.id).via_device_id == station.id
+    assert registry.async_get(connector.id).parent_device_id == station.id
     register_runtime_devices(hass, entry)
     assert {
         device.id for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
-    } == {site.id, station.id, connector.id}
+    } == {site.id, station.id}
+    assert {
+        device.id for device in dr.async_child_entries_for_config_entry(registry, entry.entry_id)
+    } == {connector.id}
     assert registry.async_get(station.id).via_device_id == site.id
-    assert registry.async_get(connector.id).via_device_id == station.id
+    assert registry.async_get(connector.id).parent_device_id == station.id
 
 
 @pytest.mark.parametrize(
@@ -189,20 +195,24 @@ async def test_registration_and_entities_write_the_same_device_metadata(
     registry = dr.async_get(hass)
     register_runtime_devices(hass, entry)
 
+    connector_identifier = (DOMAIN, "connector:100:200:STATION-1:conn-uuid")
+
     def snapshot() -> dict[str, tuple[object, ...]]:
-        return {
+        devices: dict[str, tuple[object, ...]] = {
             identifier: (device.name, device.model, device.serial_number)
-            for identifier in (
-                "site:100",
-                "station:100:200:STATION-1",
-                "connector:100:200:STATION-1:conn-uuid",
-            )
+            for identifier in ("site:100", "station:100:200:STATION-1")
             if (
                 device := registry.async_get_device_by_identifier(
                     (DOMAIN, identifier), entry.entry_id
                 )
             )
         }
+        # A connector is a child device: it has a name but no model or serial.
+        if connector := registry.async_get_child_device_by_identifier(
+            connector_identifier, entry.entry_id
+        ):
+            devices[connector_identifier[1]] = (connector.name, connector.parent_device_id)
+        return devices
 
     registered = snapshot()
     assert len(registered) == 3
@@ -221,11 +231,17 @@ async def test_registration_and_entities_write_the_same_device_metadata(
         make_station_device_info(
             100, 200, "STATION-1", station_name=station_name, station_model="EV Wall"
         ),
-        make_connector_device_info(
-            100, 200, "STATION-1", "conn-uuid", "1", station_name=station_name
-        ),
     ):
         registry.async_get_or_create(config_entry_id=entry.entry_id, **info)
+    connector_info = make_connector_device_info(
+        100, 200, "STATION-1", "conn-uuid", "1", station_name=station_name
+    )
+    registry.async_get_or_create_child(
+        config_entry_id=entry.entry_id,
+        identifiers=connector_info["identifiers"],
+        name=connector_info["name"],
+        parent_device_id=registered[connector_identifier[1]][1],
+    )
 
     assert snapshot() == registered
     assert registered["site:100"][0] == (site_name or "Smappee 100")
