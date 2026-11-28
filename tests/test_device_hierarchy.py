@@ -27,7 +27,7 @@ from custom_components.smappee_ev.device_hierarchy import (
     blocked_connector_conversions,
     connector_parent_device_id,
 )
-from custom_components.smappee_ev.entity import SmappeeBaseEntity
+from custom_components.smappee_ev.entity import SmappeeBaseEntity, _device_info_field
 from custom_components.smappee_ev.models.runtime_data import RuntimeData
 from custom_components.smappee_ev.registry import async_remove_config_entry_registry_entries
 from custom_components.smappee_ev.runtime_devices import register_runtime_devices
@@ -516,6 +516,20 @@ async def test_connector_entity_keeps_a_regular_device_without_a_parent(hass, en
     second = await _add_entity(hass, entry, _connector_entity(key="conn-b"))
     assert second.device_id == regular.id
     assert isinstance(registry.async_get(regular.id), dr.DeviceEntry)
+
+
+def test_device_info_fields_are_read_without_dict_access_on_dataclasses():
+    """HA 2026.12 deprecates dict-style access to the DeviceInfo dataclass."""
+
+    class AttributeOnly:
+        identifiers = {_connector_id("S1", "conn-a")}
+
+        def __getitem__(self, key):
+            raise AssertionError("dict-style access")
+
+    assert _device_info_field({"name": "Connector"}, "name") == "Connector"
+    assert _device_info_field({}, "name") is None
+    assert _device_info_field(AttributeOnly(), "identifiers") == {_connector_id("S1", "conn-a")}
 
 
 def test_connector_entity_outside_home_assistant_has_regular_metadata():

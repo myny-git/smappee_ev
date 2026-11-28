@@ -43,6 +43,17 @@ def _text_attr(obj: object, name: str) -> str | None:
     return None
 
 
+def _device_info_field(info: Any, name: str) -> Any:
+    """Return a field of a device info built by this integration.
+
+    DeviceInfo is a TypedDict before Home Assistant 2026.11 and a dataclass from
+    then on, whose dict-style access is deprecated in 2026.12.
+    """
+    if isinstance(info, dict):
+        return info.get(name)
+    return getattr(info, name)
+
+
 type SmappeeEntityCoordinator = SmappeeSiteCoordinator | SmappeeStationCoordinator
 CoordinatorT = TypeVar("CoordinatorT", bound=SmappeeEntityCoordinator)
 
@@ -156,7 +167,7 @@ class SmappeeBaseEntity(CoordinatorEntity[CoordinatorT]):
         station_info = make_device_info(
             self._sid, self._serial, self._station_uuid, scope="station", **metadata
         )
-        return self._connector_device_info(info, station_info["identifiers"])
+        return self._connector_device_info(info, _device_info_field(station_info, "identifiers"))
 
     def _connector_device_info(
         self, info: DeviceInfo, station_identifiers: set[tuple[str, str]]
@@ -168,7 +179,7 @@ class SmappeeBaseEntity(CoordinatorEntity[CoordinatorT]):
         """
         if self.platform is None or self.platform.config_entry is None:
             return info
-        identifiers = info["identifiers"]
+        identifiers = _device_info_field(info, "identifiers")
         parent_device_id = connector_parent_device_id(
             dr.async_get(self.hass),
             self.platform.config_entry.entry_id,
@@ -179,7 +190,7 @@ class SmappeeBaseEntity(CoordinatorEntity[CoordinatorT]):
             return info
         return dr.ChildDeviceInfo(
             identifiers=identifiers,
-            name=info.get("name"),
+            name=_device_info_field(info, "name"),
             parent_device_id=parent_device_id,
         )
 
