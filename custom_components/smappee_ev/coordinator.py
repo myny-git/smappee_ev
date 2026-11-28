@@ -13,13 +13,11 @@ from aiohttp import ClientError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .api.dashboard_client import SmappeeDashboardClient
 from .api.device_handle import SmappeeDeviceHandle, SmartDeviceRequests
 from .api.errors import SmappeeError
 from .const import (
-    DOMAIN,
     MQTT_REAL_POWER_FRESHNESS_TIMEOUT,
     SMARTDEVICE_FALLBACK_INTERVAL,
     SMARTDEVICE_REFRESH_INTERVAL,
@@ -41,6 +39,7 @@ from .coordinators.power import (
 )
 from .coordinators.session_tracking import SessionTrackingMixin
 from .coordinators.storage import StorageMeasurements
+from .coordinators.update_failure import update_failed
 from .helpers import anonymize_uuid
 from .models.state import (
     ConnectorState,
@@ -507,11 +506,7 @@ class SmappeeStationCoordinator(
             raise
         except (SmappeeError, ClientError, TimeoutError) as err:
             # Translated: a failed first refresh shows this as the setup retry reason.
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="update_failed",
-                translation_placeholders={"error": str(err)},
-            ) from err
+            raise update_failed(err, "update_failed") from err
 
     def async_start_session_tracking(self) -> None:
         """Start the state-driven recent-session refresh manager."""
