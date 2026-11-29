@@ -75,7 +75,17 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-mqtt-test.txt
       - name: Install real MQTT dependencies
-        run: python -m pip install -r requirements-mqtt-test.txt
+        # A PyPI or runner network hiccup once failed this step within seconds
+        # while the same install passed in a parallel run; retry before failing.
+        run: |
+          for attempt in 1 2 3; do
+            python -m pip install -r requirements-mqtt-test.txt && exit 0
+            echo "::warning::Installing the MQTT test dependencies failed (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
+          done
+          exit 1
       - name: Run broker smoke test
         run: python -m unittest discover -s mqtt_smoke -v
