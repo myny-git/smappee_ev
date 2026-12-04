@@ -46,7 +46,17 @@ jobs:
             --ignore-words-list "smappee,HA,nd"
 
   mypy:
+    name: mypy (HA ${{ matrix.home-assistant }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The minimum supported release (hacs.json) and the latest release.
+          - home-assistant: minimum
+            install: --constraint requirements-mqtt-test.txt homeassistant
+          - home-assistant: latest
+            install: -r requirements-test-latest.txt
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # actions/checkout v7.0.0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # actions/setup-python v5.4.0
@@ -56,7 +66,7 @@ jobs:
       - name: Install mypy + deps + stubs
         run: |
           python -m pip install --upgrade pip
-          pip install --constraint requirements-mqtt-test.txt mypy aiohttp homeassistant "aiomqtt>=2.5.0,<3.0.0"
+          pip install mypy aiohttp "aiomqtt>=2.5.0,<3.0.0" ${{ matrix.install }}
 
       - name: Run mypy
         run: mypy --config-file=mypy.ini custom_components/smappee_ev

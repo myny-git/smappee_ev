@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 import pytest
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.smappee_ev import sensor
 from custom_components.smappee_ev.api.discovery import parse_mqtt_channel_specs_from_highlevel
@@ -18,6 +17,7 @@ from custom_components.smappee_ev.models.state import SiteData, SiteState
 from custom_components.smappee_ev.mqtt_setup import _build_mqtt_routes
 from custom_components.smappee_ev.mqtt_specs import split_highlevel_configs_by_scope
 from tests.factories import make_config_entry, make_runtime_data, make_site_runtime
+from tests.ha_common import async_fire_time_changed
 from tests.helpers import site_sensor
 
 TOPIC = "servicelocation/test/power"

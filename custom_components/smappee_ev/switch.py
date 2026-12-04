@@ -6,7 +6,7 @@ from typing import Any, override
 
 from aiohttp import ClientError
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -17,7 +17,7 @@ from .api.device_handle import SmappeeDeviceHandle
 from .api.errors import SmappeeError
 from .const import DOMAIN
 from .coordinator import SmappeeCoordinator
-from .entity import SmappeeConnectorEntity, SmappeeStationRestEntity
+from .entity import SmappeeConnectorEntity, SmappeeStationRestEntity, chain_entity_id_changed
 from .helpers import anonymize_uuid
 from .models.runtime_data import SmappeeEvConfigEntry
 from .models.state import IntegrationData, StationState
@@ -132,6 +132,14 @@ class SmappeeChargingSwitch(SmappeeConnectorEntity, SwitchEntity, RestoreEntity)
     def is_on(self) -> bool:
         """Show last EVCC intent only (not physical session state)."""
         return self._is_on
+
+    @callback
+    @override
+    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
+        self, old_entity_id: str
+    ) -> None:
+        """Change the entity ID in place: restored values do not depend on it."""
+        chain_entity_id_changed(super(), old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:

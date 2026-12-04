@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from homeassistant.core import CoreState
 from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.smappee_ev.api.errors import (
     SmappeeAuthorizationError,
@@ -36,6 +35,7 @@ from custom_components.smappee_ev.runtime_lifecycle import (
     async_shutdown_runtime_resources,
 )
 from tests import test_mqtt_bootstrap as bootstrap
+from tests.ha_common import async_fire_time_changed
 
 entry = bootstrap.entry
 online = bootstrap.online

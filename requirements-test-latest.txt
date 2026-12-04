@@ -1,0 +1,13 @@
+############################################################
+# Test requirements for the latest Home Assistant release
+############################################################
+# CI tests the minimum supported release with requirements-test.txt and the
+# latest release with this file. From 2026.12, Home Assistant publishes its own
+# pytest package; each release pins the matching homeassistant version, so
+# Dependabot bumps both together.
+
+pytest-homeassistant==2026.12.0
+pytest-cov>=7.1.0,<8
+
+# Linting
+ruff>=0.17.6

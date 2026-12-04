@@ -24,6 +24,7 @@ from custom_components.smappee_ev.number import (
     async_setup_entry,
 )
 from tests.factories import make_connector_runtime, make_site_runtime, make_station_runtime
+from tests.ha_common import device_info_fields
 
 
 @pytest.mark.parametrize(
@@ -835,8 +836,8 @@ async def test_async_setup_entry_adds_site_dashboard_numbers_once(hass, dashboar
     overload = [e for e in entities if isinstance(e, SmappeeOverloadMaximumLoadNumber)]
     assert len(capacity) == 1
     assert len(overload) == 1
-    assert capacity[0].device_info["identifiers"] == {(DOMAIN, "site:317418")}
-    assert overload[0].device_info["identifiers"] == {(DOMAIN, "site:317418")}
+    assert device_info_fields(capacity[0].device_info)["identifiers"] == {(DOMAIN, "site:317418")}
+    assert device_info_fields(overload[0].device_info)["identifiers"] == {(DOMAIN, "site:317418")}
 
 
 @pytest.mark.asyncio

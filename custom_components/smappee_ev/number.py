@@ -22,7 +22,12 @@ from .api.device_handle import SmappeeDeviceHandle
 from .api.errors import SmappeeError
 from .const import DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT, DOMAIN
 from .coordinator import SmappeeCoordinator
-from .entity import SmappeeConnectorEntity, SmappeeSiteEntity, SmappeeStationRestEntity
+from .entity import (
+    SmappeeConnectorEntity,
+    SmappeeSiteEntity,
+    SmappeeStationRestEntity,
+    chain_entity_id_changed,
+)
 from .models.runtime_data import SmappeeEvConfigEntry, SmappeeSiteRuntime
 from .models.state import ConnectorState, DashboardObject, IntegrationData, StationState
 from .registry import async_migrate_site_setting_ids, site_setting_unique_id
@@ -311,6 +316,14 @@ class SmappeeCombinedCurrentSlider(SmappeeConnectorEntity, _BaseNumber):
 
         super()._handle_coordinator_update()
 
+    @callback
+    @override
+    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
+        self, old_entity_id: str
+    ) -> None:
+        """Change the entity ID in place: restored values do not depend on it."""
+        chain_entity_id_changed(super(), old_entity_id)
+
     @override
     async def async_added_to_hass(self) -> None:  # RestoreEntity
         await super().async_added_to_hass()
@@ -475,6 +488,14 @@ class SmappeeMinSurplusPctNumber(SmappeeConnectorEntity, _BaseNumber):
             connector=True,
         )
         update_connector(self.coordinator, self.connector_uuid, min_surpluspct=int(value))
+
+    @callback
+    @override
+    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
+        self, old_entity_id: str
+    ) -> None:
+        """Change the entity ID in place: restored values do not depend on it."""
+        chain_entity_id_changed(super(), old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:  # RestoreEntity

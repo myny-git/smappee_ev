@@ -4,13 +4,13 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smappee_ev.const import DOMAIN
 from custom_components.smappee_ev.registry import (
     async_migrate_status_registry,
     async_remove_config_entry_registry_entries,
 )
+from tests.ha_common import MockConfigEntry
 
 
 async def test_status_migration_preserves_entity_and_device_customizations(hass):

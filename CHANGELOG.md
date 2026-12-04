@@ -7,12 +7,14 @@ Non-stable versions are intentionally omitted.
 References point to the related GitHub issues, pull requests or discussions
 where the bug report, testing notes or design discussion can be found.
 
-## [Unreleased]
+## [2026.12.0] - 2026-12-04
 
 This release shows connectors as parts of their charging station and keeps
 charging sessions, controls and energy totals correct when MQTT or the
 Dashboard is unavailable. It requires Home Assistant 2026.10 or newer, and the
 device conversion cannot be undone: make a backup before updating.
+
+The January release (2027.1.0) will require Home Assistant 2026.12 or newer.
 
 ### Breaking changes
 
@@ -71,6 +73,10 @@ device conversion cannot be undone: make a backup before updating.
 
 ### Entities and actions
 
+- From Home Assistant 2026.12, changing the entity ID of a Smappee EV entity
+  takes effect in place, as Home Assistant now asks of integrations. The
+  entity is no longer removed and added again, so restored values such as
+  the EVCC charging intent are kept as they are.
 - The `set_current` action now updates the connector's setpoint as soon as
   Smappee confirms it, like the current slider already did. An automation that
   lowered the limit and then called `start_charging` could start at the old
@@ -184,6 +190,9 @@ device conversion cannot be undone: make a backup before updating.
   the conversion is retried at the next restart. Please report it with the
   diagnostics attached.
 - Existing accounts do not need to be removed or configured again.
+- **The January release (2027.1.0) will require Home Assistant 2026.12 or
+  newer.** HACS and Marketplace will not offer it on 2026.10 or 2026.11; those
+  installations keep 2026.12.0 until Home Assistant is updated.
 
 References:
 [Issue #339](https://github.com/myny-git/smappee_ev/issues/339),
@@ -191,7 +200,7 @@ References:
 [PR #344](https://github.com/myny-git/smappee_ev/pull/344),
 [PR #345](https://github.com/myny-git/smappee_ev/pull/345),
 [PR #346](https://github.com/myny-git/smappee_ev/pull/346),
-[changes since 2026.11.0](https://github.com/myny-git/smappee_ev/compare/2026.11.0...main).
+[changes since 2026.11.0](https://github.com/myny-git/smappee_ev/compare/2026.11.0...2026.12.0).
 
 ## [2026.11.0] - 2026-11-02
 

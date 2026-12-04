@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from homeassistant.components.sensor import ATTR_LAST_RESET, SensorExtraStoredData, SensorStateClass
 from homeassistant.core import State
 import pytest
-from pytest_homeassistant_custom_component.common import mock_restore_cache_with_extra_data
 
 from custom_components.smappee_ev.api.device_handle import SmappeeDeviceHandle
 from custom_components.smappee_ev.coordinator import SmappeeCoordinator
@@ -29,6 +28,7 @@ from custom_components.smappee_ev.sensor import (
     _nested_value,
     _session_ts_to_datetime,
 )
+from tests.ha_common import mock_restore_cache_with_extra_data
 from tests.helpers import connector_sensor, site_sensor
 
 

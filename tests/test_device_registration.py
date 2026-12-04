@@ -5,7 +5,6 @@ from unittest.mock import MagicMock, patch
 
 from homeassistant.helpers import device_registry as dr
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smappee_ev import async_remove_config_entry_device
 from custom_components.smappee_ev.const import DOMAIN
@@ -25,6 +24,7 @@ from tests.factories import (
     make_site_runtime,
     make_station_runtime,
 )
+from tests.ha_common import MockConfigEntry, device_info_fields
 
 
 def _stale_device_runtime(entry, *, connector_uuid="conn-uuid"):
@@ -127,9 +127,11 @@ async def test_register_runtime_devices_creates_site_station_and_connector_devic
     # Entity metadata and a subsequent setup must preserve links and device IDs.
     registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        **make_station_device_info(100, 200, "STATION-1"),
+        **device_info_fields(make_station_device_info(100, 200, "STATION-1")),
     )
-    connector_info = make_connector_device_info(100, 200, "STATION-1", "conn-uuid")
+    connector_info = device_info_fields(
+        make_connector_device_info(100, 200, "STATION-1", "conn-uuid")
+    )
     registry.async_get_or_create_child(
         config_entry_id=entry.entry_id,
         identifiers=connector_info["identifiers"],
@@ -232,9 +234,11 @@ async def test_registration_and_entities_write_the_same_device_metadata(
             100, 200, "STATION-1", station_name=station_name, station_model="EV Wall"
         ),
     ):
-        registry.async_get_or_create(config_entry_id=entry.entry_id, **info)
-    connector_info = make_connector_device_info(
-        100, 200, "STATION-1", "conn-uuid", "1", station_name=station_name
+        registry.async_get_or_create(config_entry_id=entry.entry_id, **device_info_fields(info))
+    connector_info = device_info_fields(
+        make_connector_device_info(
+            100, 200, "STATION-1", "conn-uuid", "1", station_name=station_name
+        )
     )
     registry.async_get_or_create_child(
         config_entry_id=entry.entry_id,

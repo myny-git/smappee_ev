@@ -8,7 +8,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smappee_ev import async_migrate_entry
 from custom_components.smappee_ev.const import (
@@ -17,6 +16,7 @@ from custom_components.smappee_ev.const import (
     CONF_PASSWORD,
     DOMAIN,
 )
+from tests.ha_common import MockConfigEntry
 from tests.helpers import raises_translated
 
 COMPONENT = Path(__file__).parents[1] / "custom_components" / "smappee_ev"

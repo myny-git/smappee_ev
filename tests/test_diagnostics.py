@@ -359,7 +359,8 @@ class TestDiagnostics:
         entry.state = state
 
         with patch(
-            "homeassistant.loader.async_get_integration", side_effect=Exception("Test error")
+            "custom_components.smappee_ev.diagnostics.async_get_integration",
+            side_effect=Exception("Test error"),
         ):
             diagnostics = await async_get_config_entry_diagnostics(hass, entry)
 

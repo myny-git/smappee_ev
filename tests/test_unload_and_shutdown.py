@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.exceptions import ConfigEntryError
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smappee_ev import async_remove_entry, async_unload_entry
 from custom_components.smappee_ev.const import DOMAIN
@@ -16,6 +15,7 @@ from custom_components.smappee_ev.dashboard_discovery import (
 from custom_components.smappee_ev.models.runtime_data import RuntimeData
 from custom_components.smappee_ev.runtime_lifecycle import async_shutdown_runtime_resources
 from tests.factories import make_site_runtime, make_station_runtime
+from tests.ha_common import MockConfigEntry
 from tests.helpers import raises_translated
 
 

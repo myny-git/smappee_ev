@@ -9,7 +9,6 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import EntityPlatform
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smappee_ev.const import DOMAIN
 from custom_components.smappee_ev.coordinator import SmappeeCoordinator, SmappeeSiteCoordinator
@@ -29,6 +28,7 @@ from custom_components.smappee_ev.helpers import (
     station_serial,
 )
 from custom_components.smappee_ev.models.state import ConnectorState, StationState
+from tests.ha_common import MockConfigEntry, device_info_fields
 
 CONNECTOR_API = SimpleNamespace(connector_number=None)
 
@@ -90,7 +90,7 @@ def test_led_entity_uses_station_device_info(mock_coordinator):
         unique_suffix="light:led",
     )
 
-    identifiers = led_entity.device_info["identifiers"]
+    identifiers = device_info_fields(led_entity.device_info)["identifiers"]
 
     assert (DOMAIN, "station:317418:317443:6230010364") in identifiers
     assert not any(
@@ -236,7 +236,7 @@ async def test_recreated_entity_id_uses_user_device_name(hass, mock_coordinator)
     device_registry = dr.async_get(hass)
     device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        **entity.device_info,
+        **device_info_fields(entity.device_info),
     )
     entity_registry = er.async_get(hass)
     old_entry = entity_registry.async_get_or_create(

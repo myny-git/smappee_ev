@@ -10,7 +10,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import UpdateFailed
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smappee_ev.api.device_handle import SmappeeDeviceHandle
 from custom_components.smappee_ev.const import DOMAIN
@@ -22,6 +21,7 @@ from custom_components.smappee_ev.sensor import (
     ConnectorSessionEnergySensor,
     SmappeeChargingStateSensor,
 )
+from tests.ha_common import MockConfigEntry
 from tests.helpers import raises_translated
 
 CHARGINGSTATE_TOPIC = (

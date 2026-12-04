@@ -4,7 +4,6 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.smappee_ev.mqtt_setup import setup_mqtt
 from custom_components.smappee_ev.sensor import (
@@ -14,6 +13,7 @@ from custom_components.smappee_ev.sensor import (
     StationGridCurrents,
 )
 from tests import test_mqtt_bootstrap as bootstrap
+from tests.ha_common import async_fire_time_changed
 from tests.helpers import site_sensor
 
 entry = bootstrap.entry

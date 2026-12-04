@@ -6,7 +6,6 @@ from unittest.mock import MagicMock, patch
 
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smappee_ev import (
     config_flow as flow_module,
@@ -25,6 +24,7 @@ from custom_components.smappee_ev.const import (
     CONF_USERNAME,
     DOMAIN,
 )
+from tests.ha_common import MockConfigEntry
 
 CHILD = {
     "id": 20,

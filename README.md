@@ -5,7 +5,8 @@
 
 ## About
 
-This integration requires Home Assistant 2026.10 or newer.
+This integration requires Home Assistant 2026.10 or newer. From the January
+release (2027.1.0), it requires Home Assistant 2026.12 or newer.
 
 This Home Assistant integration provides extended local control and monitoring for Smappee EV chargers, including charging modes, current limits, availability control, LED brightness, and status feedback. It is intended for users who want to integrate their Smappee EV charger more deeply into Home Assistant, EVCC, or other energy management setups. Depending on your device and configuration, energy-related data may also be available.
 
@@ -30,13 +31,13 @@ Feel free to join the Discord channel if you have questions, want to share feedb
 [![Discord][discord-shield]][discord-url]
 </div>
 
-## 2026.11.0: Service status and Marketplace preparation
+## 2026.12.0: Connectors as child devices
 
-The November release adds Smappee service-status diagnostics and prepares
-installation instructions for Home Assistant's built-in Marketplace. It also
-improves Dashboard recovery, charging-session handling and control reliability.
-See the [release notes](docs/releases/2026.11.0.md) and [changelog](CHANGELOG.md)
-for all changes and upgrade notes.
+The December release shows connectors as parts of their charging station and
+keeps charging sessions, controls and energy totals correct when MQTT or the
+Dashboard is unavailable. Make a backup before updating: the device conversion
+cannot be undone. See the [changelog](CHANGELOG.md) for all changes and upgrade
+notes.
 
 ## Breaking changes in the 2026.12.x version
 

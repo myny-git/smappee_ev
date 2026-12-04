@@ -9,7 +9,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.translation import async_get_translations
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smappee_ev import async_setup_entry
 from custom_components.smappee_ev.api.dashboard_client import SmappeeDashboardClient
@@ -27,6 +26,7 @@ from custom_components.smappee_ev.dashboard_discovery import (
     load_dashboard_topologies,
 )
 from tests.factories import make_site_runtime
+from tests.ha_common import MockConfigEntry
 from tests.test_dashboard_client import _Response, _Session
 
 NOTICE = "<html>The Smappee dashboard is currently under maintenance.</html>"

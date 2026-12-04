@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.smappee_ev import async_setup_entry, binary_sensor, sensor
 from custom_components.smappee_ev.const import DOMAIN
@@ -18,6 +17,7 @@ from custom_components.smappee_ev.coordinators.status import (
 from custom_components.smappee_ev.models.runtime_data import RuntimeData
 from custom_components.smappee_ev.runtime_lifecycle import async_shutdown_runtime_resources
 from tests import test_mqtt_bootstrap as bootstrap
+from tests.ha_common import MockConfigEntry, async_fire_time_changed, device_info_fields
 
 entry = bootstrap.entry
 online = bootstrap.online
@@ -187,7 +187,9 @@ async def test_accounts_have_independent_status_entities_and_devices(hass):
         coordinators.append(coord)
         status = binary_sensor.SmappeeServiceStatusSensor(coord, "api")
         incidents = sensor.SmappeeActiveIncidentsSensor(coord)
-        device = devices.async_get_or_create(config_entry_id=entry.entry_id, **status.device_info)
+        device = devices.async_get_or_create(
+            config_entry_id=entry.entry_id, **device_info_fields(status.device_info)
+        )
         registered_devices.append(device.id)
         for platform, entity in (("binary_sensor", status), ("sensor", incidents)):
             item = registry.async_get_or_create(

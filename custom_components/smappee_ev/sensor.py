@@ -25,7 +25,7 @@ from homeassistant.const import (
     UnitOfEnergy,
     UnitOfPower,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -39,6 +39,7 @@ from .entity import (
     SmappeeConnectorMqttEntity,
     SmappeeSiteEntity,
     SmappeeSitePowerEntity,
+    chain_entity_id_changed,
 )
 from .helpers import (
     NO_RESET_EVIDENCE,
@@ -476,6 +477,14 @@ class RestoredEnergyStationSensor(SmappeeSitePowerEntity, RestoreSensor):
     def _total_increasing_value(self, candidate: object) -> float | None:
         return _total_increasing_value(self, candidate)
 
+    @callback
+    @override
+    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
+        self, old_entity_id: str
+    ) -> None:
+        """Change the entity ID in place: restored values do not depend on it."""
+        chain_entity_id_changed(super(), old_entity_id)
+
     @override
     async def async_added_to_hass(self) -> None:
         await SmappeeSiteEntity.async_added_to_hass(self)
@@ -493,6 +502,14 @@ class RestoredEnergyConnectorSensor(SmappeeConnectorMqttEntity, RestoreSensor):
 
     def _total_increasing_value(self, candidate: object) -> float | None:
         return _total_increasing_value(self, candidate)
+
+    @callback
+    @override
+    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
+        self, old_entity_id: str
+    ) -> None:
+        """Change the entity ID in place: restored values do not depend on it."""
+        chain_entity_id_changed(super(), old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -973,6 +990,14 @@ class SmappeeEVCCStateSensor(SmappeeConnectorMqttEntity, RestoreSensor):
             return self._restored_attributes
         return None
 
+    @callback
+    @override
+    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
+        self, old_entity_id: str
+    ) -> None:
+        """Change the entity ID in place: restored values do not depend on it."""
+        chain_entity_id_changed(super(), old_entity_id)
+
     @override
     async def async_added_to_hass(self) -> None:
         """Run when entity about to be added."""
@@ -1049,6 +1074,14 @@ class SmappeeEvseStatusSensor(SmappeeConnectorMqttEntity, RestoreSensor):
         value = st.status_current if st else None
         return {"raw_status": value} if value is not None else None
 
+    @callback
+    @override
+    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
+        self, old_entity_id: str
+    ) -> None:
+        """Change the entity ID in place: restored values do not depend on it."""
+        chain_entity_id_changed(super(), old_entity_id)
+
     @override
     async def async_added_to_hass(self) -> None:
         """Run when entity about to be added."""
@@ -1123,6 +1156,14 @@ class ConnectorSessionEnergySensor(SmappeeConnectorEntity, RestoreSensor):
         )
         self.api_client = api
         self._reported_session: tuple[dict[str, Any], bool] | None = None
+
+    @callback
+    @override
+    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
+        self, old_entity_id: str
+    ) -> None:
+        """Change the entity ID in place: restored values do not depend on it."""
+        chain_entity_id_changed(super(), old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:

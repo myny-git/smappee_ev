@@ -58,6 +58,20 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def chain_entity_id_changed(parent: object, old_entity_id: str) -> None:
+    """Pass an entity ID change on to the base classes, if Home Assistant has the hook.
+
+    Home Assistant 2026.12 changes an entity ID in place for entities that define
+    async_entity_id_changed, instead of removing and re-adding them. A class that
+    defines async_added_to_hass must define the hook itself to opt in; from
+    Home Assistant 2027.11 the re-add fallback is gone. Smappee EV keys nothing on
+    the entity ID: restored values and coordinator listeners stay valid. Older
+    Home Assistant releases have no hook and never call it.
+    """
+    if (base_hook := getattr(parent, "async_entity_id_changed", None)) is not None:
+        base_hook(old_entity_id)
+
+
 class SmappeeBaseEntity(CoordinatorEntity[CoordinatorT]):
     """Common base providing station/connector id storage and device_info."""
 

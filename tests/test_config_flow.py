@@ -8,13 +8,6 @@ from homeassistant.data_entry_flow import AbortFlow, FlowResultType
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    MockModule,
-    mock_config_flow,
-    mock_integration,
-    mock_platform,
-)
 
 from custom_components.smappee_ev import config_flow as config_flow_module
 from custom_components.smappee_ev.config_flow import SmappeeEvConfigFlow
@@ -24,6 +17,13 @@ from custom_components.smappee_ev.const import (
     CONF_PASSWORD,
     CONF_USERNAME,
     DOMAIN,
+)
+from tests.ha_common import (
+    MockConfigEntry,
+    MockModule,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
 )
 
 REQ_KEYS = (CONF_USERNAME, CONF_PASSWORD)

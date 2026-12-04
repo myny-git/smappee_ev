@@ -3,8 +3,9 @@
 # Constrain versions to avoid resolver conflicts and flaky CI.
 ############################################################
 
-# Pytest + async support. Let the resolver select the plugin release that pins
-# the configured Home Assistant version.
+# Minimum supported Home Assistant release (hacs.json). Its test plugin stopped
+# at 2026.10.4; requirements-test-latest.txt tests the latest release with Home
+# Assistant's own pytest-homeassistant package.
 pytest-cov>=7.1.0,<8
 pytest-homeassistant-custom-component>=0.13.346,<0.14
 

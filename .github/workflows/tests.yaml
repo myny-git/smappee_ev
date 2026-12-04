@@ -24,8 +24,17 @@ jobs:
         run: python -m compileall -q custom_components/smappee_ev
 
   pytest:
-    name: Pytest
+    name: Pytest (HA ${{ matrix.home-assistant }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The minimum supported release (hacs.json) and the latest release.
+          - home-assistant: minimum
+            requirements: requirements-test.txt
+          - home-assistant: latest
+            requirements: requirements-test-latest.txt
 
     steps:
       - name: Checkout
@@ -42,7 +51,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: |
-            requirements-test.txt
+            ${{ matrix.requirements }}
 
       - name: Create virtual environment
         run: |
@@ -50,7 +59,7 @@ jobs:
 
       - name: Install test dependencies
         run: |
-          uv pip install -r requirements-test.txt
+          uv pip install -r ${{ matrix.requirements }}
 
       - name: Run tests with coverage
         run: |

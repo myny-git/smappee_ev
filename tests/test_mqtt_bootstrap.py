@@ -10,8 +10,8 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
+from homeassistant.helpers.storage import Store
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.smappee_ev import (
     _async_prepare_runtime,
@@ -69,6 +69,7 @@ from custom_components.smappee_ev.mqtt_recovery import (
     start_recovery,
 )
 from custom_components.smappee_ev.runtime_lifecycle import async_shutdown_runtime_resources
+from tests.ha_common import MockConfigEntry, async_fire_time_changed
 from tests.test_dashboard_client import _Response, _Session
 from tests.test_storage import storage_config
 
@@ -292,9 +293,10 @@ async def test_private_store_roundtrip_and_entry_removal(
     await async_save_snapshot(hass, entry, online)
     loaded = await async_load_snapshot(hass, entry)
     assert loaded["sites"] == snapshot["sites"]
-    store = bootstrap_store(hass, entry)
-    assert store._private is True
-    assert store._atomic_writes is True
+    # The snapshot holds MQTT credentials: owner-only file, never half-written.
+    with patch("custom_components.smappee_ev.mqtt_bootstrap.Store", wraps=Store) as store_class:
+        bootstrap_store(hass, entry)
+    assert store_class.call_args.kwargs == {"private": True, "atomic_writes": True}
     assert "mqtt-secret" in json.dumps(loaded)
     assert '"recent_sessions"' not in json.dumps(loaded)
     assert '"password": "password"' not in json.dumps(loaded)

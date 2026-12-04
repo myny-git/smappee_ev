@@ -45,6 +45,7 @@ from tests.factories import (
     make_station_coordinator,
     make_station_runtime,
 )
+from tests.ha_common import device_info_fields
 
 
 @pytest.fixture
@@ -368,10 +369,10 @@ class TestSensorPlatform:
             "317418:STATION123:station-uuid:connector-uuid:sensor:power_total"
         )
         assert power_sensor.native_value == 7200.0
-        assert power_sensor.device_info["identifiers"] == {
+        assert device_info_fields(power_sensor.device_info)["identifiers"] == {
             connector_device_identifier(317418, 317443, "STATION123", "connector-uuid")
         }
-        assert "via_device" not in power_sensor.device_info
+        assert "via_device" not in device_info_fields(power_sensor.device_info)
 
 
 class TestLightPlatform:
@@ -461,12 +462,12 @@ class TestLightPlatform:
         assert led_light.unique_id == "317418:STATION123:station-uuid:light:led"
         assert led_light.is_on is True
         assert led_light.brightness == 102
-        identifiers = led_light.device_info["identifiers"]
+        identifiers = device_info_fields(led_light.device_info)["identifiers"]
         assert station_device_identifier(317418, 317443, "STATION123") in identifiers
         assert not any(
             identifier.startswith("led:") for domain, identifier in identifiers if domain == DOMAIN
         )
-        assert "via_device" not in led_light.device_info
+        assert "via_device" not in device_info_fields(led_light.device_info)
 
 
 class TestSwitchPlatform:
@@ -527,11 +528,11 @@ class TestSwitchPlatform:
             "317418:STATION123:station-uuid:switch:station_available"
         )
         assert availability_switch.is_on is False
-        assert availability_switch.device_info["identifiers"] == {
+        assert device_info_fields(availability_switch.device_info)["identifiers"] == {
             station_device_identifier(317418, 317443, "STATION123"),
             ("smappee_ev", "317418:STATION123:station-uuid"),
         }
-        assert "via_device" not in availability_switch.device_info
+        assert "via_device" not in device_info_fields(availability_switch.device_info)
 
 
 class TestSmappeeLedLight:
