@@ -28,7 +28,7 @@ def test_const_values_are_stable():
     assert const.MQTT_TRACKING_TYPE_RT_VALUES == "RT_VALUES"
     assert const.MQTT_HEARTBEAT_TOPIC_SUFFIX == "/homeassistant/heartbeat"
 
-    assert const.DASHAPI_URL == "https://dashboard.smappee.net/dashapi"
+    assert const.DASHAPI_URL == "https://dashboard.smappee.net/api/v10"
     assert const.DASHBOARD_API_URL == "https://dashboard.smappee.net/api"
     assert timedelta(minutes=30) == const.DASHBOARD_REFRESH_INTERVAL
     assert const.DASHBOARD_REFRESH_AFTER_WRITE_DELAY == 120
