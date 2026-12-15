@@ -31,13 +31,12 @@ Feel free to join the Discord channel if you have questions, want to share feedb
 [![Discord][discord-shield]][discord-url]
 </div>
 
-## 2026.12.0: Connectors as child devices
+## 2026.12.1 fixes Dashboard sign-in and token renewal
 
-The December release shows connectors as parts of their charging station and
-keeps charging sessions, controls and energy totals correct when MQTT or the
-Dashboard is unavailable. Make a backup before updating: the device conversion
-cannot be undone. See the [changelog](CHANGELOG.md) for all changes and upgrade
-notes.
+Smappee changed its Dashboard API on December 15. Update the integration and
+restart Home Assistant. Existing installations with valid credentials should
+reconnect automatically. If prompted, sign in again using the existing entry.
+See the [changelog](CHANGELOG.md) for details.
 
 ## Breaking changes in the 2026.12.x version
 

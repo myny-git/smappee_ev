@@ -4,6 +4,7 @@ import asyncio
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 import json
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
@@ -36,12 +37,13 @@ from custom_components.smappee_ev.api.errors import (
     SmappeeServerError,
     SmappeeTransientError,
 )
-from custom_components.smappee_ev.const import DOMAIN
+from custom_components.smappee_ev.const import CONF_DASHBOARD_REFRESH_TOKEN, DOMAIN
 from custom_components.smappee_ev.coordinator import (
     SmappeeSiteCoordinator,
     SmappeeStationCoordinator,
 )
 from custom_components.smappee_ev.coordinators.storage import StorageMeasurements
+from custom_components.smappee_ev.dashboard_discovery import create_dashboard_client
 from custom_components.smappee_ev.models.runtime_data import (
     RuntimeData,
     RuntimeMode,
@@ -534,6 +536,71 @@ async def test_recovery_requires_full_discovery_then_schedules_one_reload(
             await hass.async_block_till_done()
             reload.assert_awaited_once_with(entry.entry_id)
             assert online.stopping  # Probe resources closed before reload.
+    finally:
+        await async_shutdown_runtime_resources(cached)
+
+
+@pytest.mark.parametrize("has_token", [True, False], ids=["expired", "missing"])
+async def test_mqtt_recovery_restores_existing_entry_and_rotates_on_restart(
+    hass, entry, snapshot, online, has_token
+):
+    """Recovery can repair saved credentials before reloading the same entry."""
+    if not has_token:
+        data = dict(entry.data)
+        del data[CONF_DASHBOARD_REFRESH_TOKEN]
+        hass.config_entries.async_update_entry(entry, data=data)
+    original = dict(entry.data)
+    cached = build_cached_runtime(hass, entry, dashboard(), snapshot)
+    entry.runtime_data = cached
+    expires = int(time.time() * 1000) + 300_000
+    session = _Session(
+        posts=[
+            *([_Response(401)] if has_token else []),
+            _Response(
+                200,
+                {
+                    "token": "access",
+                    "refreshToken": "restored",
+                    "tokenExpirationTimestamp": expires,
+                },
+            ),
+            _Response(
+                200,
+                {"token": "next", "refreshToken": "rotated", "tokenExpirationTimestamp": expires},
+            ),
+        ]
+    )
+
+    async def prepare(_hass, _entry, client):
+        assert await client.async_ensure_auth()
+        assert await client.async_ensure_auth()
+        return online
+
+    try:
+        with (
+            patch(
+                "custom_components.smappee_ev.mqtt_recovery.async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(hass.config_entries, "async_schedule_reload") as reload,
+            patch.object(entry, "async_start_reauth_if_available") as reauth,
+        ):
+            with patch(
+                "custom_components.smappee_ev.mqtt_recovery.asyncio.sleep",
+                side_effect=[None, asyncio.CancelledError()],
+            ):
+                await _async_recover(hass, entry, cached, prepare)
+            await hass.async_block_till_done()
+            reload.assert_called_once_with(entry.entry_id)
+            reauth.assert_not_called()
+        assert entry.data == {**original, CONF_DASHBOARD_REFRESH_TOKEN: "restored"}
+        assert cached.mode is RuntimeMode.MQTT_ONLY
+        assert not cached.stopping
+        restarted = create_dashboard_client(hass, entry, session)
+        assert await restarted.async_ensure_auth()
+        assert session.post_calls[-1][1]["json"] == {"refreshToken": "restored", "language": "nl"}
+        assert entry.data == {**original, CONF_DASHBOARD_REFRESH_TOKEN: "rotated"}
+        assert len(session.post_calls) == (3 if has_token else 2)
     finally:
         await async_shutdown_runtime_resources(cached)
 
