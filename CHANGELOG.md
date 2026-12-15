@@ -7,6 +7,29 @@ Non-stable versions are intentionally omitted.
 References point to the related GitHub issues, pull requests or discussions
 where the bug report, testing notes or design discussion can be found.
 
+## [2026.12.1] - 2026-12-15
+
+This patch restores Dashboard sign-in and token renewal after Smappee changed
+its API on December 15. It fixes connection errors and setup failures when the
+Dashboard returns an access token without a refresh token.
+
+- Use the new Dashboard login and refresh endpoints and explicitly request a
+  refresh token when signing in.
+- Keep the saved refresh token if the Dashboard returns no usable replacement.
+- Keep sensitive error details out of the sign-in logs.
+
+Update the integration and restart Home Assistant. Existing configurations
+with valid credentials should reconnect automatically. If Home Assistant asks
+you to sign in, reauthenticate the existing entry. You do not need to remove it.
+
+If upgrading from a version before 2026.12.0, make a backup first and read the
+breaking changes below.
+
+References:
+[Issue #357](https://github.com/myny-git/smappee_ev/issues/357),
+[Issue #360](https://github.com/myny-git/smappee_ev/issues/360),
+[PR #358](https://github.com/myny-git/smappee_ev/pull/358).
+
 ## [2026.12.0] - 2026-12-04
 
 This release shows connectors as parts of their charging station and keeps

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import MagicMock, patch
 
 from homeassistant.data_entry_flow import AbortFlow, FlowResultType
@@ -25,6 +26,7 @@ from tests.ha_common import (
     mock_integration,
     mock_platform,
 )
+from tests.test_dashboard_client import _Response, _Session
 
 REQ_KEYS = (CONF_USERNAME, CONF_PASSWORD)
 
@@ -56,10 +58,6 @@ def _assert_schema(result):
 
 async def _dashboard_login_success(self):
     self._token_update_callback({CONF_DASHBOARD_REFRESH_TOKEN: "dashboard_refresh"})
-    return True
-
-
-async def _dashboard_login_success_without_refresh_token(self):
     return True
 
 
@@ -158,25 +156,51 @@ async def test_user_flow_unknown_on_unexpected_dashboard_response(hass):
     assert (result.get("errors") or {})["base"] == "unknown"
 
 
-@pytest.mark.asyncio
-async def test_user_flow_unknown_when_refresh_token_missing(hass):
+@pytest.mark.parametrize("fields", [{}, {"refreshToken": ""}, {"refreshToken": "  "}])
+async def test_user_flow_unknown_when_refresh_token_missing(hass, fields):
+    """An access token alone cannot complete setup or trigger another login."""
     flow = SmappeeEvConfigFlow()
     flow.hass = hass
     flow.context = {}  # type: ignore[attr-defined]
-
-    with patch(
-        "custom_components.smappee_ev.config_flow.SmappeeDashboardClient.async_login",
-        _dashboard_login_success_without_refresh_token,
-    ):
+    session = _Session(posts=[_Response(200, {"token": "access", **fields})])
+    with patch.object(config_flow_module, "async_get_clientsession", return_value=session):
         result = await flow.async_step_user(
-            {
-                CONF_USERNAME: "bad",
-                CONF_PASSWORD: "bad",
-            }
+            {CONF_USERNAME: "test_user", CONF_PASSWORD: "test_pass"}
         )
 
     assert result.get("type") == FlowResultType.FORM
     assert (result.get("errors") or {})["base"] == "unknown"
+    assert len(session.post_calls) == 1
+    config_flow_module.dashboard_discover_topologies.assert_not_awaited()
+
+
+async def test_setup_persists_token_rotated_during_discovery(hass):
+    """The discovery client may already have consumed the original refresh token."""
+    flow = SmappeeEvConfigFlow()
+    flow.hass = hass
+    flow.context = {}  # type: ignore[attr-defined]
+    session = _Session(
+        posts=[
+            _Response(200, {"token": "first-access", "refreshToken": "first-refresh"}),
+            _Response(200, {"token": "second-access", "refreshToken": "second-refresh"}),
+        ]
+    )
+
+    async def discover(client):
+        assert await client.async_ensure_auth()
+        return [object()]
+
+    credentials = {CONF_USERNAME: "test_user", CONF_PASSWORD: "test_pass"}
+    with (
+        patch.object(config_flow_module, "async_get_clientsession", return_value=session),
+        patch.object(config_flow_module, "dashboard_discover_topologies", new=discover),
+    ):
+        result = await flow.async_step_user(credentials)
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"] == {**credentials, CONF_DASHBOARD_REFRESH_TOKEN: "second-refresh"}
+    assert len(session.post_calls) == 2
+    assert session.post_calls[1][1]["json"]["refreshToken"] == "first-refresh"
 
 
 @pytest.mark.asyncio
@@ -200,29 +224,31 @@ async def test_user_flow_unknown_on_malformed_dashboard_response(hass):
     assert (result.get("errors") or {})["base"] == "unknown"
 
 
-@pytest.mark.asyncio
-async def test_user_flow_unknown_on_unexpected_exception(hass):
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [
+        (ConfigEntryAuthFailed, "auth_failed"),
+        (RuntimeError, "cannot_connect"),
+        (ValueError, "unknown"),
+        (Exception, "unknown"),
+    ],
+)
+async def test_user_flow_authentication_errors_do_not_log_secrets(hass, failure, error, caplog):
     flow = SmappeeEvConfigFlow()
     flow.hass = hass
     flow.context = {}  # type: ignore[attr-defined]
-
-    with (
-        patch(
-            "custom_components.smappee_ev.config_flow.SmappeeDashboardClient.async_login",
-            side_effect=Exception("malformed response"),
-        ),
-        patch("custom_components.smappee_ev.config_flow._LOGGER.exception") as mock_exception,
+    caplog.set_level(logging.DEBUG, logger=config_flow_module.__name__)
+    markers = ("synthetic-password", "synthetic-access", "synthetic-refresh")
+    with patch(
+        "custom_components.smappee_ev.config_flow.SmappeeDashboardClient.async_login",
+        side_effect=failure(" ".join(markers)),
     ):
-        result = await flow.async_step_user(
-            {
-                CONF_USERNAME: "bad",
-                CONF_PASSWORD: "bad",
-            }
-        )
+        result = await flow.async_step_user({CONF_USERNAME: "test_user", CONF_PASSWORD: markers[0]})
 
     assert result.get("type") == FlowResultType.FORM
-    assert (result.get("errors") or {})["base"] == "unknown"
-    mock_exception.assert_called_once_with("Unexpected error during authentication")
+    assert result["errors"]["base"] == error
+    assert any(record.name == config_flow_module.__name__ for record in caplog.records)
+    assert all(marker not in caplog.text for marker in markers)
 
 
 @pytest.mark.asyncio
