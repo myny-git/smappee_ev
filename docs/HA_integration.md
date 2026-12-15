@@ -200,7 +200,7 @@ Defines the maximum current in Ampere for the connector. This number is used to 
 | `sensor.smappee_ev_YOURSERIAL_evcc_state_1` | EVCC state following IEC 61851, for example A/B/C/E. |
 | `sensor.smappee_ev_YOURSERIAL_status_current_1` | Charger state similar to the Dashboard. |
 | `sensor.smappee_ev_YOURSERIAL_session_energy_1` | Current or most recent Smappee charging session energy in kWh. |
-| `sensor.smappee_ev_YOURSERIAL_smart_charging_schedule_1` | Departure time (`HH:MM`) of the next upcoming smart-charging schedule set in the Smappee app. All schedules, with day types, operating window and range/energy/SoC targets, are in the `schedules` attribute. Read-only; schedules are still created and changed in the Smappee app. |
+| `sensor.smappee_ev_YOURSERIAL_smart_charging_schedule_1` | Next scheduled departure (`HH:MM`). When Smappee omits the upcoming flag, the sensor uses the weekly schedule and Home Assistant’s local time. If no eligible departure can be determined, the state is unknown. All schedules and targets remain in the `schedules` attribute. Edit schedules in the Smappee app. |
 | `binary_sensor.smappee_ev_YOURSERIAL_mqtt_connected` | MQTT connectivity state. |
 | `sensor.smappee_ev_YOURSERIAL_offline_failsafe_current` | The failsafe current that will be used when the Smappee is offline and offline_charging is enabled. |
 | `number.smappee_ev_YOURSERIAL_overload_maximum_load` | The main circuit breaker limit in amperes. |

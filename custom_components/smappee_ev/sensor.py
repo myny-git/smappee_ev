@@ -49,7 +49,14 @@ from .helpers import (
     safe_sum,
 )
 from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry
-from .models.state import ConnectorState, IntegrationData, SiteData, SiteState, StationState
+from .models.state import (
+    ChargingSchedule,
+    ConnectorState,
+    IntegrationData,
+    SiteData,
+    SiteState,
+    StationState,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -934,6 +941,42 @@ class SmappeeChargingStateSensor(SmappeeConnectorMqttEntity, SensorEntity):
         return {"raw_status": value} if value is not None else None
 
 
+_SCHEDULE_DAYS = {
+    "MONDAY": (0,),
+    "TUESDAY": (1,),
+    "WEDNESDAY": (2,),
+    "THURSDAY": (3,),
+    "FRIDAY": (4,),
+    "SATURDAY": (5,),
+    "SUNDAY": (6,),
+    "WEEKDAY": (0, 1, 2, 3, 4),
+    "WEEKEND": (5, 6),
+}
+
+
+def _next_departure(schedules: list[ChargingSchedule], now: datetime) -> str | None:
+    """Prefer a Dashboard selection, otherwise rank recurring local wall times."""
+    best: tuple[int, str] | None = None
+    for schedule in schedules:
+        if schedule.active is False or schedule.upcoming is False:
+            continue
+        hours, minutes = schedule.departure_hours, schedule.departure_minutes
+        if hours is None or minutes is None:
+            continue
+        departure = f"{hours:02d}:{minutes:02d}"
+        if schedule.upcoming:
+            return departure
+        for day_type in schedule.day_types:
+            for weekday in _SCHEDULE_DAYS.get(day_type.upper(), ()):
+                days = (weekday - now.weekday()) % 7
+                if days == 0 and (hours, minutes) <= (now.hour, now.minute):
+                    days = 7
+                candidate = (days, departure)
+                if best is None or candidate < best:
+                    best = candidate
+    return best[1] if best else None
+
+
 class SmappeeSmartChargingScheduleSensor(SmappeeConnectorEntity, SensorEntity):
     """Read-only view of the smart-charging schedules set in the Smappee app.
 
@@ -966,11 +1009,7 @@ class SmappeeSmartChargingScheduleSensor(SmappeeConnectorEntity, SensorEntity):
         st = self._conn_state
         if st is None or not st.charging_schedules:
             return None
-        upcoming = [s for s in st.charging_schedules if s.upcoming] or list(st.charging_schedules)
-        for schedule in upcoming:
-            if schedule.departure_hours is not None and schedule.departure_minutes is not None:
-                return f"{schedule.departure_hours:02d}:{schedule.departure_minutes:02d}"
-        return None
+        return _next_departure(st.charging_schedules, dt_util.now())
 
     @property
     @override

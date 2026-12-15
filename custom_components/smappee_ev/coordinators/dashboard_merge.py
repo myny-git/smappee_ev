@@ -7,6 +7,7 @@ from contextlib import suppress
 from datetime import datetime
 from inspect import iscoroutinefunction
 import logging
+from math import isfinite
 from time import time as _now
 from typing import Any, cast
 
@@ -202,23 +203,36 @@ class DashboardMixin(CoordinatorMixin):
             day_types=[str(day) for day in day_types if isinstance(day, str)]
             if isinstance(day_types, list)
             else [],
-            departure_hours=cls._as_int(item.get("hours")),
-            departure_minutes=cls._as_int(item.get("minutes")),
+            departure_hours=cls._schedule_int(item.get("hours"), 23),
+            departure_minutes=cls._schedule_int(item.get("minutes"), 59),
             operating_window_from=cls._window_time(window.get("from")),
             operating_window_to=cls._window_time(window.get("to")),
             optimisation_target=cls._as_str(item.get("optimisationTarget")),
             minimum_driving_range_km=cls._as_float(item.get("minimumDrivingRange")),
             maximum_additional_range_km=cls._as_float(item.get("maximumAdditionalRange")),
             minimum_additional_kwh=cls._as_float(item.get("minimumAdditionalKwh")),
-            minimum_target_soc=cls._as_int(item.get("minimumTargetSoC")),
+            minimum_target_soc=cls._schedule_int(item.get("minimumTargetSoC"), 100),
         )
+
+    @staticmethod
+    def _schedule_int(value: Any, maximum: int) -> int | None:
+        """Reject booleans and fractional values before converting schedule fields."""
+        if isinstance(value, bool) or not isinstance(value, int | float | str):
+            return None
+        if isinstance(value, float) and not value.is_integer():
+            return None
+        with suppress(ValueError):
+            number = int(value)
+            if 0 <= number <= maximum:
+                return number
+        return None
 
     @classmethod
     def _window_time(cls, value: Any) -> str | None:
         if not isinstance(value, dict):
             return None
-        hours = cls._as_int(value.get("hours"))
-        minutes = cls._as_int(value.get("minutes"))
+        hours = cls._schedule_int(value.get("hours"), 23)
+        minutes = cls._schedule_int(value.get("minutes"), 59)
         if hours is None or minutes is None:
             return None
         return f"{hours:02d}:{minutes:02d}"
@@ -228,8 +242,9 @@ class DashboardMixin(CoordinatorMixin):
         if isinstance(value, bool) or value is None:
             return None
         try:
-            return float(value)
-        except (TypeError, ValueError):
+            number = float(value)
+            return number if isfinite(number) else None
+        except (TypeError, ValueError, OverflowError):
             return None
 
     def _sync_dashboard_client_metadata(self, data: IntegrationData) -> None:

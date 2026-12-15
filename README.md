@@ -31,11 +31,15 @@ Feel free to join the Discord channel if you have questions, want to share feedb
 [![Discord][discord-shield]][discord-url]
 </div>
 
-## 2026.12.1 fixes Dashboard sign-in and token renewal
+## 2026.12.1 restores Dashboard access and adds smart charging schedules
 
-Smappee changed its Dashboard API on December 15. Update the integration and
+Smappee has updated its Dashboard API. Update the integration and
 restart Home Assistant. Existing installations with valid credentials should
 reconnect automatically. If prompted, sign in again using the existing entry.
+
+The new **Smart charging schedule** sensor shows the next scheduled departure
+for each connector. Its attributes list all schedules and charging targets.
+Create and edit schedules in the Smappee app.
 See the [changelog](CHANGELOG.md) for details.
 
 ## Breaking changes in the 2026.12.x version
