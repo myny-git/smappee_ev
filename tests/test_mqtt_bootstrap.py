@@ -942,7 +942,7 @@ async def test_unexpected_authentication_status_stays_protocol_error(refresh):
     with pytest.raises(SmappeeProtocolError, match="Dashboard login failed 400"):
         await api.async_ensure_auth()
     assert [url.rsplit("/", 1)[-1] for url, _ in api._session.post_calls] == (
-        ["refreshToken", "login"] if refresh else ["login"]
+        ["refresh", "login"] if refresh else ["login"]
     )
 
 
