@@ -82,6 +82,9 @@
       "charging_state": {
         "default": "mdi:ev-station"
       },
+      "smart_charging_schedule": {
+        "default": "mdi:calendar-clock"
+      },
       "connection_mode": {
         "default": "mdi:connection"
       },

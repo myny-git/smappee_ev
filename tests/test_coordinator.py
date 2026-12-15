@@ -262,6 +262,60 @@ def test_dashboard_unknown_mode_clears_previous_selection(coordinator):
     assert conn.ui_mode_base is None
 
 
+def test_dashboard_load_management_parses_smart_charging_schedules(coordinator):
+    """#287: schedules in the load-management payload reach connector state."""
+    conn = coordinator.data.connectors["test_uuid"]
+    changed = coordinator._merge_dashboard_load_management(
+        conn,
+        {
+            "active": True,
+            "optimizationStrategy": "SCHEDULES_FIRST_THEN_EXCESS",
+            "schedules": [
+                {
+                    "id": "sched-1",
+                    "active": True,
+                    "upcoming": True,
+                    "dayTypes": ["WEEKDAY"],
+                    "hours": 7,
+                    "minutes": 30,
+                    "operatingWindow": {
+                        "from": {"hours": 22, "minutes": 0},
+                        "to": {"hours": 7, "minutes": 30},
+                    },
+                    "optimisationTarget": "MINIMUM_COST",
+                    "minimumDrivingRange": 300.0,
+                    "minimumAdditionalKwh": 20.5,
+                    "minimumTargetSoC": 80,
+                },
+                "not-a-schedule",
+            ],
+        },
+    )
+    assert changed
+    assert conn.load_management_active is True
+    assert conn.charging_schedules is not None
+    assert len(conn.charging_schedules) == 1
+    schedule = conn.charging_schedules[0]
+    assert schedule.schedule_id == "sched-1"
+    assert schedule.upcoming is True
+    assert schedule.day_types == ["WEEKDAY"]
+    assert (schedule.departure_hours, schedule.departure_minutes) == (7, 30)
+    assert schedule.operating_window_from == "22:00"
+    assert schedule.operating_window_to == "07:30"
+    assert schedule.minimum_driving_range_km == 300.0
+    assert schedule.minimum_additional_kwh == 20.5
+    assert schedule.minimum_target_soc == 80
+
+
+def test_dashboard_load_management_without_schedules_keeps_previous(coordinator):
+    """A payload without schedules must not erase known schedules."""
+    conn = coordinator.data.connectors["test_uuid"]
+    coordinator._merge_dashboard_load_management(conn, {"schedules": [{"id": "sched-1"}]})
+    coordinator._merge_dashboard_load_management(conn, {"optimizationStrategy": "NONE"})
+    assert conn.charging_schedules is not None
+    assert [s.schedule_id for s in conn.charging_schedules] == ["sched-1"]
+
+
 def test_partial_mqtt_message_retains_known_mode(coordinator):
     conn = coordinator.data.connectors["test_uuid"]
     conn.selected_mode = conn.ui_mode_base = "SOLAR"
