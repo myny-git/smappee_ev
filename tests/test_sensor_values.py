@@ -10,7 +10,12 @@ from custom_components.smappee_ev.api.device_handle import SmappeeDeviceHandle
 from custom_components.smappee_ev.coordinator import SmappeeCoordinator
 from custom_components.smappee_ev.coordinators.freshness import MeasurementFreshness
 from custom_components.smappee_ev.entity import SmappeeConnectorEntity
-from custom_components.smappee_ev.models.state import ConnectorState, IntegrationData, StationState
+from custom_components.smappee_ev.models.state import (
+    ChargingSchedule,
+    ConnectorState,
+    IntegrationData,
+    StationState,
+)
 from custom_components.smappee_ev.sensor import (
     ConnectorCurrentASensor,
     ConnectorPowerSensor,
@@ -19,6 +24,7 @@ from custom_components.smappee_ev.sensor import (
     SmappeeChargingStateSensor,
     SmappeeEVCCStateSensor,
     SmappeeEvseStatusSensor,
+    SmappeeSmartChargingScheduleSensor,
     SmappeeSupportGridSensor,
     StationGridCurrents,
     StationGridEnergyExport,
@@ -591,3 +597,45 @@ async def test_session_energy_restore_round_trip_through_home_assistant(hass):
         await after.async_added_to_hass()
 
     assert (after.native_value, after.last_reset) == (0.4, current_reset)
+
+
+def test_smart_charging_schedule_sensor_shows_next_departure_and_targets():
+    """#287: value is the upcoming departure time, targets in attributes."""
+    connector = ConnectorState(
+        connector_number=1,
+        load_management_active=True,
+        optimization_strategy="SCHEDULES_FIRST_THEN_EXCESS",
+        charging_schedules=[
+            ChargingSchedule(
+                schedule_id="old", upcoming=False, departure_hours=6, departure_minutes=0
+            ),
+            ChargingSchedule(
+                schedule_id="next",
+                active=True,
+                upcoming=True,
+                day_types=["WEEKDAY"],
+                departure_hours=7,
+                departure_minutes=30,
+                minimum_driving_range_km=300.0,
+                minimum_target_soc=80,
+            ),
+        ],
+    )
+    entity = SmappeeSmartChargingScheduleSensor(
+        _coordinator(connector=connector), _api(), 42, "station-uuid", "conn-1"
+    )
+    assert entity.native_value == "07:30"
+    attrs = entity.extra_state_attributes
+    assert attrs is not None
+    assert attrs["load_management_active"] is True
+    assert attrs["schedules"][1]["departure_time"] == "07:30"
+    assert attrs["schedules"][1]["minimum_driving_range_km"] == 300.0
+    assert attrs["schedules"][1]["minimum_target_soc"] == 80
+
+
+def test_smart_charging_schedule_sensor_unknown_until_first_refresh():
+    entity = SmappeeSmartChargingScheduleSensor(
+        _coordinator(), _api(), 42, "station-uuid", "conn-1"
+    )
+    assert entity.native_value is None
+    assert entity.extra_state_attributes is None
