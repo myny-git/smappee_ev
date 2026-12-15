@@ -493,6 +493,14 @@ class DashboardMixin(CoordinatorMixin):
         return cast(bool, changed)
 
     @staticmethod
+    def _as_int(value: Any) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, int | float | str):
+            return None
+        with suppress(TypeError, ValueError):
+            return int(value)
+        return None
+
+    @staticmethod
     def _as_bool(value: Any) -> bool | None:
         if isinstance(value, bool):
             return value
@@ -523,7 +531,7 @@ class DashboardMixin(CoordinatorMixin):
 
     def _dashboard_prop_int(self, props: list[Any], spec_name: str) -> int | None:
         raw = self._dashboard_prop_value(props, spec_name)
-        return cast(int | None, self._as_int(raw))
+        return self._as_int(raw)
 
     @staticmethod
     def _dashboard_prop_value(props: list[Any], spec_name: str) -> Any:
