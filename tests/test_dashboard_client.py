@@ -623,7 +623,7 @@ async def test_dashboard_request_refused_refresh_falls_back_to_login(refresh_sta
     client._token_expires_at_ms = expires_at
 
     assert await client._request("GET", "v11/example", return_json=True) == {"ok": True}
-    assert [url.rsplit("/", 1)[-1] for url, _ in session.post_calls] == ["refreshToken", "login"]
+    assert [url.rsplit("/", 1)[-1] for url, _ in session.post_calls] == ["refresh", "login"]
     assert client.refresh_token == "login-refresh"  # noqa: S105 - fake refresh token
 
 
