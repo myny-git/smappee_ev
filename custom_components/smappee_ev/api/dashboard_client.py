@@ -211,8 +211,8 @@ class SmappeeDashboardClient:
 
         async with self._response(
             self._session.post(
-                f"{DASHAPI_URL}/refreshToken",
-                json={"refreshToken": self.refresh_token, "language": "nl"},
+                f"{DASHAPI_URL}/login/refresh",
+                json={"refreshToken": self.refresh_token},
                 headers={"User-Agent": await self._async_user_agent()},
                 timeout=self._timeout,
             )
