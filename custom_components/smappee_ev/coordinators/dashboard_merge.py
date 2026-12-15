@@ -18,6 +18,7 @@ from ..api.errors import SmappeeMaintenanceError
 from ..const import DASHBOARD_REFRESH_AFTER_WRITE_DELAY, DASHBOARD_REFRESH_INTERVAL
 from ..helpers import anonymize_uuid, dashboard_property_value, resolve_connector_current_range
 from ..models.state import (
+    ChargingSchedule,
     ConnectorState,
     DashboardObject,
     IntegrationData,
@@ -174,7 +175,62 @@ class DashboardMixin(CoordinatorMixin):
         if strategy:
             changed |= self._set_if_changed(conn, "optimization_strategy", strategy)
             changed |= self._sync_base_mode(conn)
+        active = self._as_bool(payload.get("active"))
+        if active is not None:
+            changed |= self._set_if_changed(conn, "load_management_active", active)
+        schedules = payload.get("schedules")
+        if isinstance(schedules, list):
+            parsed = [
+                schedule
+                for item in schedules
+                if isinstance(item, dict)
+                and (schedule := self._parse_charging_schedule(item)) is not None
+            ]
+            changed |= self._set_if_changed(conn, "charging_schedules", parsed)
         return changed
+
+    @classmethod
+    def _parse_charging_schedule(cls, item: dict[str, Any]) -> ChargingSchedule | None:
+        """Parse one load-management schedule; unknown shapes are skipped."""
+        window = item.get("operatingWindow")
+        window = window if isinstance(window, dict) else {}
+        day_types = item.get("dayTypes")
+        return ChargingSchedule(
+            schedule_id=cls._as_str(item.get("id")),
+            active=cls._as_bool(item.get("active")),
+            upcoming=cls._as_bool(item.get("upcoming")),
+            day_types=[str(day) for day in day_types if isinstance(day, str)]
+            if isinstance(day_types, list)
+            else [],
+            departure_hours=cls._as_int(item.get("hours")),
+            departure_minutes=cls._as_int(item.get("minutes")),
+            operating_window_from=cls._window_time(window.get("from")),
+            operating_window_to=cls._window_time(window.get("to")),
+            optimisation_target=cls._as_str(item.get("optimisationTarget")),
+            minimum_driving_range_km=cls._as_float(item.get("minimumDrivingRange")),
+            maximum_additional_range_km=cls._as_float(item.get("maximumAdditionalRange")),
+            minimum_additional_kwh=cls._as_float(item.get("minimumAdditionalKwh")),
+            minimum_target_soc=cls._as_int(item.get("minimumTargetSoC")),
+        )
+
+    @classmethod
+    def _window_time(cls, value: Any) -> str | None:
+        if not isinstance(value, dict):
+            return None
+        hours = cls._as_int(value.get("hours"))
+        minutes = cls._as_int(value.get("minutes"))
+        if hours is None or minutes is None:
+            return None
+        return f"{hours:02d}:{minutes:02d}"
+
+    @staticmethod
+    def _as_float(value: Any) -> float | None:
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
 
     def _sync_dashboard_client_metadata(self, data: IntegrationData) -> None:
         """Copy Dashboard identifiers from state onto command clients."""
