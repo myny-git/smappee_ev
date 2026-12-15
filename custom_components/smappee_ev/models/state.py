@@ -42,6 +42,30 @@ class SiteState:
 
 
 @dataclass
+class ChargingSchedule:
+    """One smart-charging schedule from Dashboard load management (#287).
+
+    Field names mirror the load-management payload the Smappee app consumes:
+    a departure time (hours/minutes), the days it applies to, and the target
+    expressed as range, energy, or state of charge.
+    """
+
+    schedule_id: str | None = None
+    active: bool | None = None
+    upcoming: bool | None = None
+    day_types: list[str] = field(default_factory=list)
+    departure_hours: int | None = None
+    departure_minutes: int | None = None
+    operating_window_from: str | None = None
+    operating_window_to: str | None = None
+    optimisation_target: str | None = None
+    minimum_driving_range_km: float | None = None
+    maximum_additional_range_km: float | None = None
+    minimum_additional_kwh: float | None = None
+    minimum_target_soc: int | None = None
+
+
+@dataclass
 class ConnectorState:
     """Holds state for one connector."""
 
@@ -74,6 +98,9 @@ class ConnectorState:
 
     raw_charging_mode: str | None = None  # NORMAL / SMART / PAUSED
     optimization_strategy: str | None = None  # NONE / EXCESS_ONLY / SCHEDULES_FIRST_THEN_EXCESS
+    load_management_active: bool | None = None
+    # None until a Dashboard load-management refresh reports schedules.
+    charging_schedules: list[ChargingSchedule] | None = None
     ui_mode_base: str | None = None  # STANDARD / SMART / SOLAR
     paused: bool = False
 
