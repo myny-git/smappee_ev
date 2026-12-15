@@ -449,6 +449,9 @@
           "smart": "Smart"
         }
       },
+      "smart_charging_schedule": {
+        "name": "Smart charging schedule"
+      },
       "evcc_state": {
         "name": "EVCC state"
       },
