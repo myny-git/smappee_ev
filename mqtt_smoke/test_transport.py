@@ -20,7 +20,7 @@ from aiomqtt import Client, MqttError
 
 from custom_components.smappee_ev.api import mqtt_gateway
 
-BROKER_IMAGE = "eclipse-mosquitto:2.0.22"
+BROKER_IMAGE = "mirror.gcr.io/eclipse-mosquitto:2.0.22"
 POWER_TOPIC = "servicelocation/test-site/power"
 STATE_TOPIC = (
     "servicelocation/test-site/etc/carcharger/acchargingcontroller/v1/devices/test-connector/state"
