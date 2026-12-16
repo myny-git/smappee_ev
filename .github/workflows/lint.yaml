@@ -2,9 +2,7 @@ name: Lint
 
 on:
   push:
-    branches: [ "main" ]
   pull_request:
-    branches: [ "main" ]
 
 jobs:
   ruff:
@@ -59,10 +57,10 @@ jobs:
             install: -r requirements-test-latest.txt
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # actions/checkout v7.0.0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # actions/setup-python v5.4.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # actions/setup-python v7.1.0
         with:
           python-version: "3.14"
-  
+
       - name: Install mypy + deps + stubs
         run: |
           python -m pip install --upgrade pip
@@ -70,7 +68,6 @@ jobs:
 
       - name: Run mypy
         run: mypy --config-file=mypy.ini custom_components/smappee_ev
-            
 
   codeql:
     name: CodeQL
@@ -93,7 +90,6 @@ jobs:
         with:
           languages: python
           queries: security-extended,security-and-quality
-          
 
       - name: Autobuild
         uses: github/codeql-action/autobuild@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
