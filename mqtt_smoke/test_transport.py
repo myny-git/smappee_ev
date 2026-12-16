@@ -77,9 +77,21 @@ class TestMqttTransport(unittest.IsolatedAsyncioTestCase):
     async def _docker(self, *args, check=True):
         def run():
             # The executable comes from PATH; arguments target our own container.
-            return subprocess.run(  # noqa: S603
-                [self.docker, *args], check=check, capture_output=True, text=True, timeout=30
-            ).stdout.strip()
+            result = subprocess.run(  # noqa: S603
+                [self.docker, *args],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if check and result.returncode:
+                command = " ".join([self.docker, *args])
+                detail = result.stderr.strip() or result.stdout.strip() or "no output"
+                raise RuntimeError(
+                    f"Docker command failed with exit code {result.returncode}: "
+                    f"{command}\\n{detail}"
+                )
+            return result.stdout.strip()
 
         return await asyncio.to_thread(run)
 
