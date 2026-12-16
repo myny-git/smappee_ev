@@ -43,6 +43,7 @@ class TestMqttTransport(unittest.IsolatedAsyncioTestCase):
         self.patches = ExitStack()
         self.addAsyncCleanup(self._cleanup)
         config = Path(__file__).with_name("mosquitto.conf").resolve()
+        await self._pull_broker_image()
         await self._docker(
             "run",
             "--detach",
@@ -94,6 +95,17 @@ class TestMqttTransport(unittest.IsolatedAsyncioTestCase):
             return result.stdout.strip()
 
         return await asyncio.to_thread(run)
+
+    async def _pull_broker_image(self):
+        """Retry transient registry failures before starting the broker."""
+        for attempt in range(4):
+            try:
+                await self._docker("pull", BROKER_IMAGE)
+                return
+            except RuntimeError:
+                if attempt == 3:
+                    raise
+                await asyncio.sleep(5 * (2**attempt))
 
     async def _broker_port(self):
         address = await self._docker("port", self.container, "1883/tcp")
