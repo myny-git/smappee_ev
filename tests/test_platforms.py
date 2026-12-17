@@ -146,7 +146,7 @@ async def test_platform_setup_accepts_typed_runtime_containers(hass: HomeAssista
 
     expectations = [
         (button, 5),
-        (binary_sensor, 1),
+        (binary_sensor, 2),  # MQTT connectivity + per-connector connectivity
         (light, 1),
         (number, 3),
         (select, 1),
