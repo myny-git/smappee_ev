@@ -284,6 +284,9 @@
       },
       "service_status": {
         "name": "{subsystem}"
+      },
+      "connector_connected": {
+        "name": "Connector verbonden"
       }
     },
     "button": {

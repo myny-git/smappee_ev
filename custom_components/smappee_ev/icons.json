@@ -9,6 +9,12 @@
         "state": {
           "on": "mdi:alert-circle-outline"
         }
+      },
+      "connector_connected": {
+        "default": "mdi:lan-disconnect",
+        "state": {
+          "on": "mdi:lan-connect"
+        }
       }
     },
     "button": {
