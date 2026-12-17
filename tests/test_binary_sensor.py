@@ -15,12 +15,8 @@ from custom_components.smappee_ev.binary_sensor import (
 )
 from custom_components.smappee_ev.coordinator import SmappeeCoordinator
 from custom_components.smappee_ev.models.runtime_data import RuntimeData
-from custom_components.smappee_ev.models.state import (
-    ConnectorState,
-    IntegrationData,
-    StationState,
-)
-from tests.factories import make_site_runtime, make_station_runtime
+from custom_components.smappee_ev.models.state import ConnectorState, IntegrationData, StationState
+from tests.factories import make_connector_runtime, make_site_runtime, make_station_runtime
 
 
 @pytest.fixture
@@ -306,4 +302,35 @@ def test_connector_connectivity_unknown_until_reported(mock_coordinator, mock_ap
         "connection_status": None,
         "configuration_errors": [],
         "last_telemetry": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_setup_entry_adds_connector_connectivity(hass, mock_config_entry, mock_coordinator):
+    """Setup adds one connectivity sensor per connector (#339)."""
+    site = next(iter(mock_config_entry.runtime_data.sites.values()))
+    bucket = next(iter(site.stations.values()))
+    bucket.connectors = {"conn_uuid_1": make_connector_runtime(connector_key="conn_uuid_1")}
+    async_add_entities = MagicMock()
+
+    await binary_sensor.async_setup_entry(hass, mock_config_entry, async_add_entities)
+
+    entities = async_add_entities.call_args[0][0]
+    assert [type(e).__name__ for e in entities] == [
+        "SmappeeMqttConnectivity",
+        "SmappeeConnectorConnectivity",
+    ]
+
+
+def test_connector_connectivity_attributes(mock_coordinator, mock_api_client):
+    from datetime import UTC, datetime
+
+    entity = _connector_entity(mock_coordinator, mock_api_client, "CONNECTED")
+    mock_coordinator.last_connector_rx = {"conn_uuid_1": datetime(2026, 12, 17, tzinfo=UTC)}
+    mock_coordinator.data.connectors["conn_uuid_1"].configuration_errors = ["E1"]
+
+    assert entity.extra_state_attributes == {
+        "connection_status": "CONNECTED",
+        "configuration_errors": ["E1"],
+        "last_telemetry": "2026-12-17T00:00:00+00:00",
     }

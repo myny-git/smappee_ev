@@ -8,9 +8,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .api.device_handle import SmappeeDeviceHandle
 from .coordinator import SmappeeCoordinator, SmappeeSiteCoordinator
 from .coordinators.status import STATUS_SUBSYSTEMS, SmappeeStatusCoordinator
-from .api.device_handle import SmappeeDeviceHandle
 from .entity import SmappeeConnectorEntity, SmappeeSiteEntity
 from .helpers import station_serial
 from .models.runtime_data import SmappeeEvConfigEntry
