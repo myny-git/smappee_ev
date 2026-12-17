@@ -284,6 +284,9 @@
       },
       "service_status": {
         "name": "{subsystem}"
+      },
+      "connector_connected": {
+        "name": "Connecteur connecté"
       }
     },
     "button": {
@@ -448,6 +451,9 @@
           "stopped": "Arrêté",
           "smart": "Smart"
         }
+      },
+      "smart_charging_schedule": {
+        "name": "Programme de charge intelligent"
       },
       "evcc_state": {
         "name": "État EVCC"
