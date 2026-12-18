@@ -280,7 +280,7 @@ set_smart_charging_schedule:
         boolean:
 
 clear_smart_charging_schedule:
-  description: "Disable a smart-charging schedule via Dashboard load management, keeping it for later re-use. Targets the schedule with the given schedule_id or the only existing schedule; refuses when several schedules exist and no schedule_id is given."
+  description: "Disable a smart-charging schedule via Dashboard load management, keeping it for later reuse. Targets the schedule with the given schedule_id or the only existing schedule; refuses when several schedules exist and no schedule_id is given."
   fields:
     config_entry_id:
       description: "Optional: Specific config entry id to target (when multiple entries)."

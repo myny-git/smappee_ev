@@ -52,7 +52,7 @@ def _service_validation_error(
     return ServiceValidationError(
         translation_domain=DOMAIN,
         translation_key=translation_key,
-        translation_placeholders=_translation_placeholders(**placeholders),
+        translation_placeholders=_translation_placeholders(**placeholders) or None,
     )
 
 
@@ -60,7 +60,7 @@ def _home_assistant_error(translation_key: str, **placeholders: object) -> HomeA
     return HomeAssistantError(
         translation_domain=DOMAIN,
         translation_key=translation_key,
-        translation_placeholders=_translation_placeholders(**placeholders),
+        translation_placeholders=_translation_placeholders(**placeholders) or None,
     )
 
 
@@ -253,9 +253,19 @@ def _get_connector_state(
 def _schedule_dashboard_refresh_for_client(
     hass: HomeAssistant, client: SmappeeDeviceHandle
 ) -> None:
-    """Schedule the owning coordinator to refresh slow Dashboard data after a write."""
+    """Schedule the owning coordinator to refresh slow Dashboard data after a write.
+
+    Best-effort only: this runs from async_write's refresh callback, including
+    after a failed write, so it must never raise and mask the real error
+    (e.g. a translated ServiceValidationError) from the service call.
+    """
     client_uuid = getattr(client, "smart_device_uuid", None)
-    for runtime_data in _iter_loaded_runtimes(hass):
+    try:
+        runtimes = _iter_loaded_runtimes(hass)
+    except Exception:
+        _LOGGER.debug("Dashboard refresh scheduling skipped", exc_info=True)
+        return
+    for runtime_data in runtimes:
         for site in runtime_data.sites.values():
             for bucket in site.stations.values():
                 coord = bucket.station_coordinator

@@ -354,7 +354,7 @@
     },
     "clear_smart_charging_schedule": {
       "name": "Clear smart charging schedule",
-      "description": "Disable a smart-charging schedule, keeping it for later re-use.",
+      "description": "Disable a smart-charging schedule, keeping it for later reuse.",
       "fields": {
         "config_entry_id": {
           "name": "Config entry ID",

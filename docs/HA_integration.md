@@ -141,7 +141,7 @@ management.
 ### `smappee_ev.clear_smart_charging_schedule`
 
 Disables a smart-charging schedule through Dashboard load management, keeping
-it for later re-use. Targeting follows the same `schedule_id` rules as
+it for later reuse. Targeting follows the same `schedule_id` rules as
 `set_smart_charging_schedule`.
 
 ## Buttons, Numbers and Select Entities

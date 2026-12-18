@@ -161,13 +161,14 @@ def apply_smart_charging_schedule(
         )
     day_types = normalize_schedule_days(days)
     target, value = _validate_schedule_target(target_type, target_value)
-    _payload, _schedules = _schedule_entries(payload)
+    payload_dict, _schedules = _schedule_entries(payload)
 
-    result = copy.deepcopy(payload)
-    schedules = result["schedules"]
+    result: dict[str, Any] = copy.deepcopy(payload_dict)
+    schedules: list[Any] = result["schedules"]
     index = _select_schedule_index(schedules, schedule_id)
+    entry: dict[str, Any]
     if index is None:
-        entry: dict[str, Any] = {"id": None}
+        entry = {"id": None}
         schedules.append(entry)
     else:
         entry = schedules[index]
@@ -194,14 +195,16 @@ def disable_smart_charging_schedule(
     payload: object, *, schedule_id: str | None = None
 ) -> dict[str, Any]:
     """Return a copy of *payload* with the targeted schedule disabled."""
-    _payload, schedules = _schedule_entries(payload)
+    payload_dict, schedules = _schedule_entries(payload)
     if not any(isinstance(item, dict) for item in schedules):
         raise SmappeeScheduleError("schedule_not_found", schedule_id=schedule_id or "")
-    result = copy.deepcopy(payload)
-    index = _select_schedule_index(result["schedules"], schedule_id)
+    result: dict[str, Any] = copy.deepcopy(payload_dict)
+    result_schedules: list[Any] = result["schedules"]
+    index = _select_schedule_index(result_schedules, schedule_id)
     if index is None:  # pragma: no cover - guarded by the check above
         raise SmappeeScheduleError("schedule_not_found", schedule_id=schedule_id or "")
-    result["schedules"][index]["active"] = False
+    entry: dict[str, Any] = result_schedules[index]
+    entry["active"] = False
     return result
 
 
@@ -676,7 +679,7 @@ class SmappeeDeviceHandle:
         _LOGGER.debug("Smart charging schedule set via Dashboard load management")
 
     async def clear_smart_charging_schedule(self, *, schedule_id: str | None = None) -> None:
-        """Disable one smart-charging schedule, keeping it for later re-use."""
+        """Disable one smart-charging schedule, keeping it for later reuse."""
         await self._async_update_load_management(
             lambda current: disable_smart_charging_schedule(current, schedule_id=schedule_id)
         )
