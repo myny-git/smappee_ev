@@ -57,7 +57,7 @@ async def test_maintenance_precedes_json_and_preserves_credentials(status, refre
             await client.async_ensure_auth()
         assert not isinstance(caught.value, ConfigEntryAuthFailed)
     assert len(session.post_calls) == 2  # No password fallback during refresh maintenance.
-    assert all(("refreshToken" in url) == refresh for url, _ in session.post_calls)
+    assert all(("login/refresh" in url) == refresh for url, _ in session.post_calls)
     assert client.username == "test-user"
     assert client.password == "test-password"  # noqa: S105 - synthetic test credential
     assert client.refresh_token == ("test-refresh" if refresh else None)

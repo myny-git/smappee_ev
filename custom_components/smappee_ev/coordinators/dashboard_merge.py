@@ -7,6 +7,7 @@ from contextlib import suppress
 from datetime import datetime
 from inspect import iscoroutinefunction
 import logging
+from math import isfinite
 from time import time as _now
 from typing import Any, cast
 
@@ -18,6 +19,7 @@ from ..api.errors import SmappeeMaintenanceError
 from ..const import DASHBOARD_REFRESH_AFTER_WRITE_DELAY, DASHBOARD_REFRESH_INTERVAL
 from ..helpers import anonymize_uuid, dashboard_property_value, resolve_connector_current_range
 from ..models.state import (
+    ChargingSchedule,
     ConnectorState,
     DashboardObject,
     IntegrationData,
@@ -174,7 +176,76 @@ class DashboardMixin(CoordinatorMixin):
         if strategy:
             changed |= self._set_if_changed(conn, "optimization_strategy", strategy)
             changed |= self._sync_base_mode(conn)
+        active = self._as_bool(payload.get("active"))
+        if active is not None:
+            changed |= self._set_if_changed(conn, "load_management_active", active)
+        schedules = payload.get("schedules")
+        if isinstance(schedules, list):
+            parsed = [
+                schedule
+                for item in schedules
+                if isinstance(item, dict)
+                and (schedule := self._parse_charging_schedule(item)) is not None
+            ]
+            changed |= self._set_if_changed(conn, "charging_schedules", parsed)
         return changed
+
+    @classmethod
+    def _parse_charging_schedule(cls, item: dict[str, Any]) -> ChargingSchedule | None:
+        """Parse one load-management schedule; unknown shapes are skipped."""
+        window = item.get("operatingWindow")
+        window = window if isinstance(window, dict) else {}
+        day_types = item.get("dayTypes")
+        return ChargingSchedule(
+            schedule_id=cls._as_str(item.get("id")),
+            active=cls._as_bool(item.get("active")),
+            upcoming=cls._as_bool(item.get("upcoming")),
+            day_types=[str(day) for day in day_types if isinstance(day, str)]
+            if isinstance(day_types, list)
+            else [],
+            departure_hours=cls._schedule_int(item.get("hours"), 23),
+            departure_minutes=cls._schedule_int(item.get("minutes"), 59),
+            operating_window_from=cls._window_time(window.get("from")),
+            operating_window_to=cls._window_time(window.get("to")),
+            optimisation_target=cls._as_str(item.get("optimisationTarget")),
+            minimum_driving_range_km=cls._as_float(item.get("minimumDrivingRange")),
+            maximum_additional_range_km=cls._as_float(item.get("maximumAdditionalRange")),
+            minimum_additional_kwh=cls._as_float(item.get("minimumAdditionalKwh")),
+            minimum_target_soc=cls._schedule_int(item.get("minimumTargetSoC"), 100),
+        )
+
+    @staticmethod
+    def _schedule_int(value: Any, maximum: int) -> int | None:
+        """Reject booleans and fractional values before converting schedule fields."""
+        if isinstance(value, bool) or not isinstance(value, int | float | str):
+            return None
+        if isinstance(value, float) and not value.is_integer():
+            return None
+        with suppress(ValueError):
+            number = int(value)
+            if 0 <= number <= maximum:
+                return number
+        return None
+
+    @classmethod
+    def _window_time(cls, value: Any) -> str | None:
+        if not isinstance(value, dict):
+            return None
+        hours = cls._schedule_int(value.get("hours"), 23)
+        minutes = cls._schedule_int(value.get("minutes"), 59)
+        if hours is None or minutes is None:
+            return None
+        return f"{hours:02d}:{minutes:02d}"
+
+    @staticmethod
+    def _as_float(value: Any) -> float | None:
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            number = float(value)
+            return number if isfinite(number) else None
+        except (TypeError, ValueError, OverflowError):
+            return None
 
     def _sync_dashboard_client_metadata(self, data: IntegrationData) -> None:
         """Copy Dashboard identifiers from state onto command clients."""
@@ -437,6 +508,14 @@ class DashboardMixin(CoordinatorMixin):
         return cast(bool, changed)
 
     @staticmethod
+    def _as_int(value: Any) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, int | float | str):
+            return None
+        with suppress(TypeError, ValueError):
+            return int(value)
+        return None
+
+    @staticmethod
     def _as_bool(value: Any) -> bool | None:
         if isinstance(value, bool):
             return value
@@ -467,7 +546,7 @@ class DashboardMixin(CoordinatorMixin):
 
     def _dashboard_prop_int(self, props: list[Any], spec_name: str) -> int | None:
         raw = self._dashboard_prop_value(props, spec_name)
-        return cast(int | None, self._as_int(raw))
+        return self._as_int(raw)
 
     @staticmethod
     def _dashboard_prop_value(props: list[Any], spec_name: str) -> Any:

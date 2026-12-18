@@ -20,7 +20,7 @@ from aiomqtt import Client, MqttError
 
 from custom_components.smappee_ev.api import mqtt_gateway
 
-BROKER_IMAGE = "eclipse-mosquitto:2.0.22"
+BROKER_IMAGE = "mirror.gcr.io/eclipse-mosquitto:2.0.22"
 POWER_TOPIC = "servicelocation/test-site/power"
 STATE_TOPIC = (
     "servicelocation/test-site/etc/carcharger/acchargingcontroller/v1/devices/test-connector/state"
@@ -43,6 +43,7 @@ class TestMqttTransport(unittest.IsolatedAsyncioTestCase):
         self.patches = ExitStack()
         self.addAsyncCleanup(self._cleanup)
         config = Path(__file__).with_name("mosquitto.conf").resolve()
+        await self._pull_broker_image()
         await self._docker(
             "run",
             "--detach",
@@ -77,11 +78,34 @@ class TestMqttTransport(unittest.IsolatedAsyncioTestCase):
     async def _docker(self, *args, check=True):
         def run():
             # The executable comes from PATH; arguments target our own container.
-            return subprocess.run(  # noqa: S603
-                [self.docker, *args], check=check, capture_output=True, text=True, timeout=30
-            ).stdout.strip()
+            result = subprocess.run(  # noqa: S603
+                [self.docker, *args],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if check and result.returncode:
+                command = " ".join([self.docker, *args])
+                detail = result.stderr.strip() or result.stdout.strip() or "no output"
+                raise RuntimeError(
+                    f"Docker command failed with exit code {result.returncode}: "
+                    f"{command}\\n{detail}"
+                )
+            return result.stdout.strip()
 
         return await asyncio.to_thread(run)
+
+    async def _pull_broker_image(self):
+        """Retry transient registry failures before starting the broker."""
+        for attempt in range(4):
+            try:
+                await self._docker("pull", BROKER_IMAGE)
+                return
+            except RuntimeError:
+                if attempt == 3:
+                    raise
+                await asyncio.sleep(5 * (2**attempt))
 
     async def _broker_port(self):
         address = await self._docker("port", self.container, "1883/tcp")

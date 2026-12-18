@@ -7,6 +7,46 @@ Non-stable versions are intentionally omitted.
 References point to the related GitHub issues, pull requests or discussions
 where the bug report, testing notes or design discussion can be found.
 
+## [2026.12.1] - 2026-12-15
+
+Smappee has updated its API. This release restores Dashboard sign-in and token
+renewal after the December 15 change and adds a **Smart charging schedule**
+sensor for each connector.
+
+### Dashboard access
+
+- Use the new Dashboard login and refresh endpoints and explicitly request a
+  refresh token when signing in.
+- Keep the saved refresh token if the Dashboard returns no usable replacement.
+- Keep sensitive error details out of the sign-in logs.
+
+### Smart charging schedules
+
+The new read-only sensor shows the next scheduled departure as `HH:MM`. When
+Smappee does not flag the next departure, the sensor uses the weekly schedule
+and Home Assistant's local time. It skips disabled schedules and invalid times.
+
+The `schedules` attribute lists all schedules, including days, operating windows
+and range, energy or battery targets. Continue to edit schedules in the Smappee
+app. The sensor uses existing Dashboard data without extra requests.
+
+### Updating
+
+Update the integration and restart Home Assistant. Existing configurations
+with valid credentials should reconnect automatically. If Home Assistant asks
+you to sign in, reauthenticate the existing entry. You do not need to remove it.
+
+If upgrading from a version before 2026.12.0, make a backup first and read the
+breaking changes below.
+
+Related changes include
+[Issue #357](https://github.com/myny-git/smappee_ev/issues/357),
+[Issue #360](https://github.com/myny-git/smappee_ev/issues/360),
+[PR #358](https://github.com/myny-git/smappee_ev/pull/358),
+[PR #361](https://github.com/myny-git/smappee_ev/pull/361),
+[Issue #287](https://github.com/myny-git/smappee_ev/issues/287)
+and [PR #359](https://github.com/myny-git/smappee_ev/pull/359).
+
 ## [2026.12.0] - 2026-12-04
 
 This release shows connectors as parts of their charging station and keeps
