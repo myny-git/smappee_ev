@@ -133,6 +133,36 @@
     },
     "unload_failed": {
       "message": "Nicht alle Smappee EV-Plattformen konnten entladen werden. Starten Sie Home Assistant neu, um die Integration zu entladen."
+    },
+    "schedule_days_required": {
+      "message": "Für den intelligenten Ladezeitplan ist mindestens ein Tag erforderlich."
+    },
+    "schedule_day_invalid": {
+      "message": "Ungültiger Tag für den intelligenten Ladezeitplan: {day}. Verwenden Sie MONDAY bis SUNDAY, WEEKDAY oder WEEKEND."
+    },
+    "schedule_departure_invalid": {
+      "message": "Ungültige Abfahrtszeit für den intelligenten Ladezeitplan: {departure_time}."
+    },
+    "schedule_target_invalid": {
+      "message": "Ungültiger Zieltyp für den intelligenten Ladezeitplan: {target_type}. Verwenden Sie NONE, SOC, RANGE oder KWH."
+    },
+    "schedule_target_value_required": {
+      "message": "Ein Zielwert ist erforderlich, wenn der Zieltyp {target_type} ist."
+    },
+    "schedule_target_value_not_allowed": {
+      "message": "Ein Zielwert ist nicht erlaubt, wenn der Zieltyp NONE ist."
+    },
+    "schedule_target_value_invalid": {
+      "message": "Ungültiger Zielwert {target_value} für Zieltyp {target_type}. SOC muss ein ganzzahliger Prozentsatz von 1 bis 100 sein; RANGE und KWH müssen positiv sein."
+    },
+    "schedule_not_found": {
+      "message": "Kein intelligenter Ladezeitplan mit ID {schedule_id} auf diesem Connector gefunden."
+    },
+    "ambiguous_schedule": {
+      "message": "Auf diesem Connector existiert mehr als ein intelligenter Ladezeitplan. Geben Sie schedule_id an, um einen auszuwählen."
+    },
+    "load_management_unavailable": {
+      "message": "Die aktuellen intelligenten Ladezeitpläne konnten nicht gelesen werden, daher wurde nichts geändert."
     }
   },
   "services": {
@@ -273,6 +303,78 @@
         "station_serial": {
           "name": "Seriennummer der Ladestation",
           "description": "Wählen Sie die Ladestation, wenn Anschlussnummern bei mehreren Stationen vorkommen."
+        }
+      }
+    },
+    "set_smart_charging_schedule": {
+      "name": "Intelligenten Ladezeitplan setzen",
+      "description": "Einen intelligenten Ladezeitplan setzen (Abfahrtszeit, Tage, optional SoC-/Reichweiten-/kWh-Ziel). Aktualisiert den angegebenen oder einzigen vorhandenen Zeitplan oder erstellt einen neuen; andere Zeitpläne bleiben erhalten.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationseintrags-ID",
+          "description": "Optional: bestimmte Konfigurationseintrags-ID (bei mehreren Einträgen)."
+        },
+        "service_location_id": {
+          "name": "Service-Location-ID",
+          "description": "Optional: ID des Standorts (leer lassen, wenn es nur einen gibt)."
+        },
+        "connector_id": {
+          "name": "Connector-ID",
+          "description": "Optional: Connector-Nummer (1 oder 2, leer lassen, wenn es nur einen gibt)."
+        },
+        "station_serial": {
+          "name": "Seriennummer der Ladestation",
+          "description": "Wählen Sie die Station, wenn Connector-Nummern auf mehreren Stationen vorkommen."
+        },
+        "schedule_id": {
+          "name": "Zeitplan-ID",
+          "description": "Optional: ID des Zeitplans, wie in den Attributen des Sensors für den intelligenten Ladezeitplan angezeigt. Erforderlich, wenn mehr als ein Zeitplan existiert."
+        },
+        "departure_time": {
+          "name": "Abfahrtszeit",
+          "description": "Zeit, zu der das Auto bereit sein soll."
+        },
+        "days": {
+          "name": "Tage",
+          "description": "Tage, für die der Zeitplan gilt. WEEKDAY und WEEKEND werden in die einzelnen Tage aufgelöst."
+        },
+        "target_type": {
+          "name": "Zieltyp",
+          "description": "NONE, SOC (Prozent), RANGE (km) oder KWH (hinzuzufügende Energie)."
+        },
+        "target_value": {
+          "name": "Zielwert",
+          "description": "Wert für SOC (1-100 %), RANGE (km) oder KWH. Erforderlich, außer der Zieltyp ist NONE."
+        },
+        "active": {
+          "name": "Aktiv",
+          "description": "Ob der Zeitplan aktiv ist."
+        }
+      }
+    },
+    "clear_smart_charging_schedule": {
+      "name": "Intelligenten Ladezeitplan deaktivieren",
+      "description": "Einen intelligenten Ladezeitplan deaktivieren und für spätere Verwendung behalten.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationseintrags-ID",
+          "description": "Optional: bestimmte Konfigurationseintrags-ID (bei mehreren Einträgen)."
+        },
+        "service_location_id": {
+          "name": "Service-Location-ID",
+          "description": "Optional: ID des Standorts (leer lassen, wenn es nur einen gibt)."
+        },
+        "connector_id": {
+          "name": "Connector-ID",
+          "description": "Optional: Connector-Nummer (1 oder 2, leer lassen, wenn es nur einen gibt)."
+        },
+        "station_serial": {
+          "name": "Seriennummer der Ladestation",
+          "description": "Wählen Sie die Station, wenn Connector-Nummern auf mehreren Stationen vorkommen."
+        },
+        "schedule_id": {
+          "name": "Zeitplan-ID",
+          "description": "Optional: ID des Zeitplans, wie in den Attributen des Sensors für den intelligenten Ladezeitplan angezeigt. Erforderlich, wenn mehr als ein Zeitplan existiert."
         }
       }
     }
@@ -448,6 +550,9 @@
           "stopped": "Gestoppt",
           "smart": "Smart"
         }
+      },
+      "smart_charging_schedule": {
+        "name": "Smart-Ladeplan"
       },
       "evcc_state": {
         "name": "EVCC-Status"

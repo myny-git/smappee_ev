@@ -133,6 +133,36 @@
     },
     "unload_failed": {
       "message": "Toutes les plateformes Smappee EV n'ont pas pu être déchargées. Redémarrez Home Assistant pour décharger l'intégration."
+    },
+    "schedule_days_required": {
+      "message": "Au moins un jour est requis pour le planning de recharge intelligente."
+    },
+    "schedule_day_invalid": {
+      "message": "Jour invalide pour le planning de recharge intelligente : {day}. Utilisez MONDAY à SUNDAY, WEEKDAY ou WEEKEND."
+    },
+    "schedule_departure_invalid": {
+      "message": "Heure de départ invalide pour le planning de recharge intelligente : {departure_time}."
+    },
+    "schedule_target_invalid": {
+      "message": "Type de cible invalide pour le planning de recharge intelligente : {target_type}. Utilisez NONE, SOC, RANGE ou KWH."
+    },
+    "schedule_target_value_required": {
+      "message": "Une valeur cible est requise lorsque le type de cible est {target_type}."
+    },
+    "schedule_target_value_not_allowed": {
+      "message": "Une valeur cible n'est pas autorisée lorsque le type de cible est NONE."
+    },
+    "schedule_target_value_invalid": {
+      "message": "Valeur cible invalide {target_value} pour le type de cible {target_type}. SOC doit être un pourcentage entier de 1 à 100 ; RANGE et KWH doivent être positifs."
+    },
+    "schedule_not_found": {
+      "message": "Aucun planning de recharge intelligente avec l'ID {schedule_id} n'a été trouvé sur ce connecteur."
+    },
+    "ambiguous_schedule": {
+      "message": "Plusieurs plannings de recharge intelligente existent sur ce connecteur. Fournissez schedule_id pour en choisir un."
+    },
+    "load_management_unavailable": {
+      "message": "Les plannings de recharge intelligente actuels n'ont pas pu être lus, rien n'a donc été modifié."
     }
   },
   "services": {
@@ -273,6 +303,78 @@
         "station_serial": {
           "name": "Numéro de série de la borne",
           "description": "Sélectionnez la borne lorsque plusieurs bornes ont le même numéro de connecteur."
+        }
+      }
+    },
+    "set_smart_charging_schedule": {
+      "name": "Définir le planning de recharge intelligente",
+      "description": "Définir un planning de recharge intelligente (heure de départ, jours, cible SoC/autonomie/kWh optionnelle). Met à jour le planning indiqué ou le seul planning existant, ou en crée un ; les autres plannings sont conservés.",
+      "fields": {
+        "config_entry_id": {
+          "name": "ID de l'entrée de configuration",
+          "description": "Optionnel : ID d'entrée de configuration spécifique (en cas d'entrées multiples)."
+        },
+        "service_location_id": {
+          "name": "ID de l'emplacement de service",
+          "description": "Optionnel : ID du site (laisser vide s'il n'y a qu'un seul site)."
+        },
+        "connector_id": {
+          "name": "ID du connecteur",
+          "description": "Optionnel : numéro du connecteur (1 ou 2, laisser vide s'il n'y en a qu'un)."
+        },
+        "station_serial": {
+          "name": "Numéro de série de la borne de recharge",
+          "description": "Sélectionnez la borne lorsque les numéros de connecteur existent sur plusieurs bornes."
+        },
+        "schedule_id": {
+          "name": "ID du planning",
+          "description": "Optionnel : ID du planning, tel qu'affiché dans les attributs du capteur de planning de recharge intelligente. Requis lorsque plusieurs plannings existent."
+        },
+        "departure_time": {
+          "name": "Heure de départ",
+          "description": "Heure à laquelle la voiture doit être prête."
+        },
+        "days": {
+          "name": "Jours",
+          "description": "Jours auxquels le planning s'applique. WEEKDAY et WEEKEND sont développés en jours individuels."
+        },
+        "target_type": {
+          "name": "Type de cible",
+          "description": "NONE, SOC (pourcentage), RANGE (km) ou KWH (énergie à ajouter)."
+        },
+        "target_value": {
+          "name": "Valeur cible",
+          "description": "Valeur pour SOC (1-100 %), RANGE (km) ou KWH. Requise sauf si le type de cible est NONE."
+        },
+        "active": {
+          "name": "Actif",
+          "description": "Si le planning est actif."
+        }
+      }
+    },
+    "clear_smart_charging_schedule": {
+      "name": "Désactiver le planning de recharge intelligente",
+      "description": "Désactiver un planning de recharge intelligente en le conservant pour une utilisation ultérieure.",
+      "fields": {
+        "config_entry_id": {
+          "name": "ID de l'entrée de configuration",
+          "description": "Optionnel : ID d'entrée de configuration spécifique (en cas d'entrées multiples)."
+        },
+        "service_location_id": {
+          "name": "ID de l'emplacement de service",
+          "description": "Optionnel : ID du site (laisser vide s'il n'y a qu'un seul site)."
+        },
+        "connector_id": {
+          "name": "ID du connecteur",
+          "description": "Optionnel : numéro du connecteur (1 ou 2, laisser vide s'il n'y en a qu'un)."
+        },
+        "station_serial": {
+          "name": "Numéro de série de la borne de recharge",
+          "description": "Sélectionnez la borne lorsque les numéros de connecteur existent sur plusieurs bornes."
+        },
+        "schedule_id": {
+          "name": "ID du planning",
+          "description": "Optionnel : ID du planning, tel qu'affiché dans les attributs du capteur de planning de recharge intelligente. Requis lorsque plusieurs plannings existent."
         }
       }
     }
@@ -448,6 +550,9 @@
           "stopped": "Arrêté",
           "smart": "Smart"
         }
+      },
+      "smart_charging_schedule": {
+        "name": "Programme de charge intelligent"
       },
       "evcc_state": {
         "name": "État EVCC"

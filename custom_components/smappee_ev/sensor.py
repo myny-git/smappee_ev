@@ -49,7 +49,14 @@ from .helpers import (
     safe_sum,
 )
 from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry
-from .models.state import ConnectorState, IntegrationData, SiteData, SiteState, StationState
+from .models.state import (
+    ChargingSchedule,
+    ConnectorState,
+    IntegrationData,
+    SiteData,
+    SiteState,
+    StationState,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -110,6 +117,9 @@ async def async_setup_entry(
                 entities.append(SmappeeSupportGridSensor(coord, client, sid_int, st_uuid, cuuid))
                 entities.append(ConnEnergyImport(coord, client, sid_int, st_uuid, cuuid))
                 entities.append(SmappeeChargingStateSensor(coord, client, sid_int, st_uuid, cuuid))
+                entities.append(
+                    SmappeeSmartChargingScheduleSensor(coord, client, sid_int, st_uuid, cuuid)
+                )
                 entities.append(SmappeeEVCCStateSensor(coord, client, sid_int, st_uuid, cuuid))
                 entities.append(SmappeeEvseStatusSensor(coord, client, sid_int, st_uuid, cuuid))
                 entities.append(
@@ -929,6 +939,110 @@ class SmappeeChargingStateSensor(SmappeeConnectorMqttEntity, SensorEntity):
         st = self._conn_state
         value = st.session_state if st else None
         return {"raw_status": value} if value is not None else None
+
+
+_SCHEDULE_DAYS = {
+    "MONDAY": (0,),
+    "TUESDAY": (1,),
+    "WEDNESDAY": (2,),
+    "THURSDAY": (3,),
+    "FRIDAY": (4,),
+    "SATURDAY": (5,),
+    "SUNDAY": (6,),
+    "WEEKDAY": (0, 1, 2, 3, 4),
+    "WEEKEND": (5, 6),
+}
+
+
+def _next_departure(schedules: list[ChargingSchedule], now: datetime) -> str | None:
+    """Prefer a Dashboard selection, otherwise rank recurring local wall times."""
+    best: tuple[int, str] | None = None
+    for schedule in schedules:
+        if schedule.active is False or schedule.upcoming is False:
+            continue
+        hours, minutes = schedule.departure_hours, schedule.departure_minutes
+        if hours is None or minutes is None:
+            continue
+        departure = f"{hours:02d}:{minutes:02d}"
+        if schedule.upcoming:
+            return departure
+        for day_type in schedule.day_types:
+            for weekday in _SCHEDULE_DAYS.get(day_type.upper(), ()):
+                days = (weekday - now.weekday()) % 7
+                if days == 0 and (hours, minutes) <= (now.hour, now.minute):
+                    days = 7
+                candidate = (days, departure)
+                if best is None or candidate < best:
+                    best = candidate
+    return best[1] if best else None
+
+
+class SmappeeSmartChargingScheduleSensor(SmappeeConnectorEntity, SensorEntity):
+    """Read-only view of the smart-charging schedules set in the Smappee app.
+
+    The value is the departure time (HH:MM) of the next upcoming schedule;
+    every schedule with its target is in the attributes. Schedules come from
+    the Dashboard load-management payload the coordinator already refreshes,
+    so this adds no extra API calls. Schedules can be set with the
+    set_smart_charging_schedule action (#287).
+    """
+
+    _attr_translation_key = "smart_charging_schedule"
+    _unrecorded_attributes = frozenset({"schedules"})
+
+    def __init__(
+        self,
+        c: SmappeeCoordinator,
+        api: SmappeeDeviceHandle,
+        sid: int,
+        station_uuid: str,
+        uuid: str,
+    ) -> None:
+        SmappeeConnectorEntity.__init__(
+            self, c, api, sid, station_uuid, uuid, unique_suffix="sensor:smart_charging_schedule"
+        )
+        self.api_client = api
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        st = self._conn_state
+        if st is None or not st.charging_schedules:
+            return None
+        return _next_departure(st.charging_schedules, dt_util.now())
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, object] | None:
+        st = self._conn_state
+        if st is None or st.charging_schedules is None:
+            return None
+        return {
+            "load_management_active": st.load_management_active,
+            "optimization_strategy": st.optimization_strategy,
+            "schedules": [
+                {
+                    "id": schedule.schedule_id,
+                    "active": schedule.active,
+                    "upcoming": schedule.upcoming,
+                    "day_types": schedule.day_types,
+                    "departure_time": (
+                        f"{schedule.departure_hours:02d}:{schedule.departure_minutes:02d}"
+                        if schedule.departure_hours is not None
+                        and schedule.departure_minutes is not None
+                        else None
+                    ),
+                    "operating_window_from": schedule.operating_window_from,
+                    "operating_window_to": schedule.operating_window_to,
+                    "optimisation_target": schedule.optimisation_target,
+                    "minimum_driving_range_km": schedule.minimum_driving_range_km,
+                    "maximum_additional_range_km": schedule.maximum_additional_range_km,
+                    "minimum_additional_kwh": schedule.minimum_additional_kwh,
+                    "minimum_target_soc": schedule.minimum_target_soc,
+                }
+                for schedule in st.charging_schedules
+            ],
+        }
 
 
 class SmappeeEVCCStateSensor(SmappeeConnectorMqttEntity, RestoreSensor):

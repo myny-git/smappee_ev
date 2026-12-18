@@ -196,3 +196,120 @@ start_charging:
       selector:
         number:
           min: 1
+
+set_smart_charging_schedule:
+  description: "Set a smart-charging schedule (departure time, days, optional SoC/range/kWh target) via Dashboard load management. Updates the schedule with the given schedule_id, the only existing schedule, or creates one; refuses when several schedules exist and no schedule_id is given. Other schedules and settings are preserved."
+  fields:
+    config_entry_id:
+      description: "Optional: Specific config entry id to target (when multiple entries)."
+      required: false
+      example: "a1b2c3d4e5f6"
+      selector:
+        config_entry:
+          integration: smappee_ev
+    service_location_id:
+      description: "Optional: Service Location ID."
+      required: false
+      example: 173311
+      selector:
+        number:
+          min: 1
+    station_serial:
+      description: "Optional: Charging station serial number. Required when connector numbers are ambiguous across stations."
+      required: false
+      selector:
+        text:
+    connector_id:
+      description: "Optional: Connector number."
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+    schedule_id:
+      description: "Optional: ID of the schedule to update, as shown in the smart charging schedule sensor attributes. Required when more than one schedule exists."
+      required: false
+      selector:
+        text:
+    departure_time:
+      description: "Departure time the car should be ready by."
+      required: true
+      example: "07:30:00"
+      selector:
+        time:
+    days:
+      description: "Days the schedule applies to. WEEKDAY and WEEKEND expand to the individual days."
+      required: true
+      selector:
+        select:
+          multiple: true
+          options:
+            - MONDAY
+            - TUESDAY
+            - WEDNESDAY
+            - THURSDAY
+            - FRIDAY
+            - SATURDAY
+            - SUNDAY
+            - WEEKDAY
+            - WEEKEND
+    target_type:
+      description: "Target type: NONE, SOC (percent), RANGE (km) or KWH (energy to add)."
+      required: false
+      default: NONE
+      selector:
+        select:
+          options:
+            - NONE
+            - SOC
+            - RANGE
+            - KWH
+    target_value:
+      description: "Target value for SOC (1-100 %), RANGE (km) or KWH. Required unless target_type is NONE."
+      required: false
+      example: 80
+      selector:
+        number:
+          min: 0
+          step: 0.1
+    active:
+      description: "Whether the schedule is active."
+      required: false
+      default: true
+      selector:
+        boolean:
+
+clear_smart_charging_schedule:
+  description: "Disable a smart-charging schedule via Dashboard load management, keeping it for later re-use. Targets the schedule with the given schedule_id or the only existing schedule; refuses when several schedules exist and no schedule_id is given."
+  fields:
+    config_entry_id:
+      description: "Optional: Specific config entry id to target (when multiple entries)."
+      required: false
+      example: "a1b2c3d4e5f6"
+      selector:
+        config_entry:
+          integration: smappee_ev
+    service_location_id:
+      description: "Optional: Service Location ID."
+      required: false
+      example: 173311
+      selector:
+        number:
+          min: 1
+    station_serial:
+      description: "Optional: Charging station serial number. Required when connector numbers are ambiguous across stations."
+      required: false
+      selector:
+        text:
+    connector_id:
+      description: "Optional: Connector number."
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+    schedule_id:
+      description: "Optional: ID of the schedule to disable, as shown in the smart charging schedule sensor attributes. Required when more than one schedule exists."
+      required: false
+      selector:
+        text:

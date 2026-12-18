@@ -116,6 +116,11 @@ class _RefreshRefusedError(SmappeeProtocolError):
     """The Dashboard answered a token refresh with an unexpected HTTP status."""
 
 
+def _refresh_token_or_none(value: object) -> str | None:
+    """Only non-blank strings can be used or persisted as refresh tokens."""
+    return value if isinstance(value, str) and value.strip() else None
+
+
 class SmappeeDashboardClient:
     """Optional client for Smappee Dashboard v10/v11 endpoints."""
 
@@ -131,7 +136,7 @@ class SmappeeDashboardClient:
     ) -> None:
         self.username = username
         self.password = password
-        self.refresh_token = refresh_token
+        self.refresh_token = _refresh_token_or_none(refresh_token)
         self._session = session
         self._token_update_callback = token_update_callback
         self._timeout = ClientTimeout(connect=HTTP_CONNECT_TIMEOUT, total=HTTP_TOTAL_TIMEOUT)
@@ -161,12 +166,13 @@ class SmappeeDashboardClient:
 
     def _update_token_data(self, data: DashboardObject) -> None:
         token = data.get("token")
-        refresh_token = data.get("refreshToken")
+        refresh_token = _refresh_token_or_none(data.get("refreshToken"))
         expires_at = data.get("tokenExpirationTimestamp")
         self._token = str(token) if token else None
-        if refresh_token:
-            self.refresh_token = str(refresh_token)
-            self._token_update_callback({CONF_DASHBOARD_REFRESH_TOKEN: self.refresh_token})
+        # A response may renew only the access token. Keep the saved token then.
+        if refresh_token is not None:
+            self.refresh_token = refresh_token
+            self._token_update_callback({CONF_DASHBOARD_REFRESH_TOKEN: refresh_token})
         if expires_at is not None:
             with suppress(TypeError, ValueError):
                 self._token_expires_at_ms = int(expires_at)
@@ -180,8 +186,12 @@ class SmappeeDashboardClient:
         async with self._response(
             self._session.post(
                 f"{DASHAPI_URL}/login",
-                json={"userName": self.username, "password": self.password},
-                headers={"User-Agent": await self._async_user_agent()},
+                # Request a refresh token explicitly: some v10 logins return only access.
+                json={"userName": self.username, "password": self.password, "refresh": 1},
+                headers={
+                    "Accept": "application/json",
+                    "User-Agent": await self._async_user_agent(),
+                },
                 timeout=self._timeout,
             )
         ) as resp:
@@ -211,9 +221,12 @@ class SmappeeDashboardClient:
 
         async with self._response(
             self._session.post(
-                f"{DASHAPI_URL}/refreshToken",
+                f"{DASHAPI_URL}/login/refresh",
                 json={"refreshToken": self.refresh_token, "language": "nl"},
-                headers={"User-Agent": await self._async_user_agent()},
+                headers={
+                    "Accept": "application/json",
+                    "User-Agent": await self._async_user_agent(),
+                },
                 timeout=self._timeout,
             )
         ) as resp:
@@ -443,6 +456,26 @@ class SmappeeDashboardClient:
         data = await self._request(
             "GET",
             f"v10/servicelocation/{service_location_id}/homecontrol/smart/devices/{device_id}/loadmanagement",
+            return_json=True,
+        )
+        return data if isinstance(data, dict) else None
+
+    async def async_set_load_management(
+        self,
+        service_location_id: int | str,
+        device_id: str,
+        payload: DashboardObject,
+    ) -> DashboardObject | None:
+        """PUT the full load-management model, as the Smappee app does (#287).
+
+        The app sends the complete LoadManagementModel back; callers must
+        read-modify-write so unknown fields and other schedules survive.
+        """
+        data = await self._request(
+            "PUT",
+            f"v10/servicelocation/{service_location_id}/homecontrol/smart/devices/{device_id}/loadmanagement",
+            json=payload,
+            expected=(200, 204),
             return_json=True,
         )
         return data if isinstance(data, dict) else None

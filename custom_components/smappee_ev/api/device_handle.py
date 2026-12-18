@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+import copy
 import logging
+import math
 from typing import Any, cast
 
 import aiohttp
@@ -15,6 +17,192 @@ from .errors import SmappeeProtocolError
 _LOGGER = logging.getLogger(__name__)
 
 type SmartDeviceRequests = dict[str, asyncio.Task[list[dict[str, Any]] | None]]
+
+
+# Smart-charging schedule write support (#287).
+#
+# Shapes verified against the Smappee app 1.86.0 decompile:
+# - LoadManagementModel {active, optimizationStrategy,
+#   minimumProductionPercentage, schedules[], schedulesForOptimizationStrategy[]}
+# - LoadManagementScheduleModel {id, active, dayTypes[], hours, minutes,
+#   operatingWindow {from {hours, minutes}, to {hours, minutes}}, upcoming,
+#   optimisationTarget, minimumTargetSoC, minimumDrivingRange,
+#   minimumAdditionalKwh, maximumAdditionalRange}
+# - DayEnumModel: MONDAY..SUNDAY; SMPScheduleOptimisationTargetEnumModel:
+#   NONE / RANGE / SOC / KWH.
+# The app PUTs the complete model back, so writes here are read-modify-write
+# on the raw payload: unknown keys and untouched schedules round-trip exactly.
+SCHEDULE_DAY_TYPES = (
+    "MONDAY",
+    "TUESDAY",
+    "WEDNESDAY",
+    "THURSDAY",
+    "FRIDAY",
+    "SATURDAY",
+    "SUNDAY",
+)
+SCHEDULE_DAY_GROUPS = {
+    "WEEKDAY": SCHEDULE_DAY_TYPES[:5],
+    "WEEKEND": SCHEDULE_DAY_TYPES[5:],
+}
+SCHEDULE_TARGET_TYPES = ("NONE", "RANGE", "SOC", "KWH")
+_SCHEDULE_TARGET_FIELDS = {
+    "SOC": "minimumTargetSoC",
+    "RANGE": "minimumDrivingRange",
+    "KWH": "minimumAdditionalKwh",
+}
+
+
+class SmappeeScheduleError(ValueError):
+    """A schedule write cannot be applied safely; carries a translation key."""
+
+    def __init__(self, translation_key: str, **placeholders: object) -> None:
+        super().__init__(translation_key)
+        self.translation_key = translation_key
+        self.placeholders = placeholders
+
+
+def normalize_schedule_days(days: object) -> list[str]:
+    """Expand WEEKDAY/WEEKEND groups and validate day names, order preserved."""
+    if isinstance(days, str) or not isinstance(days, (list, tuple)) or not days:
+        raise SmappeeScheduleError("schedule_days_required")
+    normalized: list[str] = []
+    for day in days:
+        name = str(day).strip().upper()
+        expanded = SCHEDULE_DAY_GROUPS.get(name, (name,))
+        for item in expanded:
+            if item not in SCHEDULE_DAY_TYPES:
+                raise SmappeeScheduleError("schedule_day_invalid", day=day)
+            if item not in normalized:
+                normalized.append(item)
+    return normalized
+
+
+def _validate_schedule_target(
+    target_type: object, target_value: object
+) -> tuple[str, int | float | None]:
+    target = str(target_type or "NONE").strip().upper()
+    if target not in SCHEDULE_TARGET_TYPES:
+        raise SmappeeScheduleError("schedule_target_invalid", target_type=target_type)
+    if target == "NONE":
+        if target_value is not None:
+            raise SmappeeScheduleError("schedule_target_value_not_allowed")
+        return target, None
+    if target_value is None or isinstance(target_value, bool):
+        raise SmappeeScheduleError("schedule_target_value_required", target_type=target)
+    try:
+        value = float(target_value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        raise SmappeeScheduleError(
+            "schedule_target_value_invalid", target_type=target, target_value=target_value
+        ) from None
+    if not math.isfinite(value) or value <= 0:
+        raise SmappeeScheduleError(
+            "schedule_target_value_invalid", target_type=target, target_value=target_value
+        )
+    if target == "SOC":
+        if not value.is_integer() or value > 100:
+            raise SmappeeScheduleError(
+                "schedule_target_value_invalid", target_type=target, target_value=target_value
+            )
+        return target, int(value)
+    return target, value
+
+
+def _schedule_entries(payload: object) -> tuple[dict[str, Any], list[Any]]:
+    if not isinstance(payload, dict):
+        raise SmappeeScheduleError("load_management_unavailable")
+    schedules = payload.get("schedules")
+    if not isinstance(schedules, list):
+        # Refuse to write blind: without the current list we cannot prove
+        # other schedules would survive the PUT.
+        raise SmappeeScheduleError("load_management_unavailable")
+    return payload, schedules
+
+
+def _select_schedule_index(schedules: list[Any], schedule_id: str | None) -> int | None:
+    """Index of the targeted schedule, or None when a new one should be added."""
+    dict_entries = [(i, item) for i, item in enumerate(schedules) if isinstance(item, dict)]
+    if schedule_id:
+        for index, item in dict_entries:
+            if str(item.get("id")) == str(schedule_id):
+                return index
+        raise SmappeeScheduleError("schedule_not_found", schedule_id=schedule_id)
+    if len(dict_entries) > 1:
+        raise SmappeeScheduleError("ambiguous_schedule")
+    if dict_entries:
+        return dict_entries[0][0]
+    return None
+
+
+def apply_smart_charging_schedule(
+    payload: object,
+    *,
+    departure_hours: int,
+    departure_minutes: int,
+    days: object,
+    target_type: object = "NONE",
+    target_value: object = None,
+    schedule_id: str | None = None,
+    active: bool = True,
+) -> dict[str, Any]:
+    """Return a copy of *payload* with one schedule set; input is untouched."""
+    if (
+        isinstance(departure_hours, bool)
+        or not isinstance(departure_hours, int)
+        or not 0 <= departure_hours <= 23
+        or isinstance(departure_minutes, bool)
+        or not isinstance(departure_minutes, int)
+        or not 0 <= departure_minutes <= 59
+    ):
+        raise SmappeeScheduleError(
+            "schedule_departure_invalid",
+            departure_time=f"{departure_hours}:{departure_minutes}",
+        )
+    day_types = normalize_schedule_days(days)
+    target, value = _validate_schedule_target(target_type, target_value)
+    _payload, _schedules = _schedule_entries(payload)
+
+    result = copy.deepcopy(payload)
+    schedules = result["schedules"]
+    index = _select_schedule_index(schedules, schedule_id)
+    if index is None:
+        entry: dict[str, Any] = {"id": None}
+        schedules.append(entry)
+    else:
+        entry = schedules[index]
+    entry.update(
+        {
+            "active": bool(active),
+            "dayTypes": day_types,
+            "hours": departure_hours,
+            "minutes": departure_minutes,
+            "optimisationTarget": target,
+        }
+    )
+    # Clear the other target fields so a stale target cannot linger; fields
+    # the caller did not target (operatingWindow, upcoming,
+    # maximumAdditionalRange, unknown keys) keep their current values.
+    for name, field in _SCHEDULE_TARGET_FIELDS.items():
+        entry[field] = value if name == target else None
+    # Setting a schedule only makes sense with load management on.
+    result["active"] = True
+    return result
+
+
+def disable_smart_charging_schedule(
+    payload: object, *, schedule_id: str | None = None
+) -> dict[str, Any]:
+    """Return a copy of *payload* with the targeted schedule disabled."""
+    _payload, schedules = _schedule_entries(payload)
+    if not any(isinstance(item, dict) for item in schedules):
+        raise SmappeeScheduleError("schedule_not_found", schedule_id=schedule_id or "")
+    result = copy.deepcopy(payload)
+    index = _select_schedule_index(result["schedules"], schedule_id)
+    if index is None:  # pragma: no cover - guarded by the check above
+        raise SmappeeScheduleError("schedule_not_found", schedule_id=schedule_id or "")
+    result["schedules"][index]["active"] = False
+    return result
 
 
 class SmappeeDeviceHandle:
@@ -432,6 +620,67 @@ class SmappeeDeviceHandle:
             raise
         except (aiohttp.ClientError, RuntimeError, TimeoutError, TypeError, ValueError) as err:
             raise RuntimeError(f"Dashboard recent sessions fetch failed: {err}") from err
+
+    async def _async_update_load_management(
+        self, transform: Callable[[Any], dict[str, Any]]
+    ) -> None:
+        """Read-modify-write the load-management model for this connector."""
+        self._check_write_allowed()
+        dashboard = self.dashboard_client
+        device_id = self.dashboard_device_id
+        if not self._dashboard_configured() or dashboard is None:
+            raise RuntimeError("Dashboard API is not configured for smart charging schedules")
+        if not device_id:
+            raise RuntimeError("Dashboard device id not available")
+        get_method = getattr(dashboard, "async_get_load_management", None)
+        set_method = getattr(dashboard, "async_set_load_management", None)
+        if get_method is None or set_method is None:
+            raise RuntimeError("Dashboard load management action is not available")
+        try:
+            current = await get_method(self.service_location_id, device_id)
+            payload = transform(current)
+            await set_method(self.service_location_id, device_id, payload)
+        except asyncio.CancelledError:
+            raise
+        except ConfigEntryAuthFailed:
+            raise
+        except SmappeeScheduleError:
+            raise
+        except (aiohttp.ClientError, RuntimeError, TimeoutError, TypeError, ValueError) as err:
+            raise RuntimeError(f"Dashboard load management update failed: {err}") from err
+
+    async def set_smart_charging_schedule(
+        self,
+        *,
+        departure_hours: int,
+        departure_minutes: int,
+        days: list[str],
+        target_type: str = "NONE",
+        target_value: float | None = None,
+        schedule_id: str | None = None,
+        active: bool = True,
+    ) -> None:
+        """Set one smart-charging schedule via Dashboard load management (#287)."""
+        await self._async_update_load_management(
+            lambda current: apply_smart_charging_schedule(
+                current,
+                departure_hours=departure_hours,
+                departure_minutes=departure_minutes,
+                days=days,
+                target_type=target_type,
+                target_value=target_value,
+                schedule_id=schedule_id,
+                active=active,
+            )
+        )
+        _LOGGER.debug("Smart charging schedule set via Dashboard load management")
+
+    async def clear_smart_charging_schedule(self, *, schedule_id: str | None = None) -> None:
+        """Disable one smart-charging schedule, keeping it for later re-use."""
+        await self._async_update_load_management(
+            lambda current: disable_smart_charging_schedule(current, schedule_id=schedule_id)
+        )
+        _LOGGER.debug("Smart charging schedule disabled via Dashboard load management")
 
     def _check_write_allowed(self) -> None:
         if getattr(self.dashboard_client, "monitoring_only", False) is True:

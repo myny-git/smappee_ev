@@ -133,6 +133,36 @@
     },
     "unload_failed": {
       "message": "Not all Smappee EV platforms could be unloaded. Restart Home Assistant to unload the integration."
+    },
+    "schedule_days_required": {
+      "message": "At least one day is required for the smart charging schedule."
+    },
+    "schedule_day_invalid": {
+      "message": "Invalid day for the smart charging schedule: {day}. Use MONDAY to SUNDAY, WEEKDAY or WEEKEND."
+    },
+    "schedule_departure_invalid": {
+      "message": "Invalid departure time for the smart charging schedule: {departure_time}."
+    },
+    "schedule_target_invalid": {
+      "message": "Invalid target type for the smart charging schedule: {target_type}. Use NONE, SOC, RANGE or KWH."
+    },
+    "schedule_target_value_required": {
+      "message": "A target value is required when the target type is {target_type}."
+    },
+    "schedule_target_value_not_allowed": {
+      "message": "A target value is not allowed when the target type is NONE."
+    },
+    "schedule_target_value_invalid": {
+      "message": "Invalid target value {target_value} for target type {target_type}. SOC must be a whole percentage from 1 to 100; RANGE and KWH must be positive."
+    },
+    "schedule_not_found": {
+      "message": "No smart charging schedule with ID {schedule_id} was found on this connector."
+    },
+    "ambiguous_schedule": {
+      "message": "More than one smart charging schedule exists on this connector. Provide schedule_id to choose one."
+    },
+    "load_management_unavailable": {
+      "message": "The current smart charging schedules could not be read, so nothing was changed."
     }
   },
   "services": {
@@ -273,6 +303,78 @@
         "station_serial": {
           "name": "Charging station serial number",
           "description": "Select the station when connector numbers occur on multiple stations."
+        }
+      }
+    },
+    "set_smart_charging_schedule": {
+      "name": "Set smart charging schedule",
+      "description": "Set a smart-charging schedule (departure time, days, optional SoC/range/kWh target). Updates the given schedule, the only existing schedule, or creates one; other schedules are preserved.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry ID",
+          "description": "Optional: specific config entry id to target (when multiple entries)."
+        },
+        "service_location_id": {
+          "name": "Service Location ID",
+          "description": "Optional: ID of the site (leave empty if only one site)."
+        },
+        "connector_id": {
+          "name": "Connector ID",
+          "description": "Optional: connector number (1 or 2, leave empty if only one)."
+        },
+        "station_serial": {
+          "name": "Charging station serial number",
+          "description": "Select the station when connector numbers occur on multiple stations."
+        },
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Optional: ID of the schedule, as shown in the smart charging schedule sensor attributes. Required when more than one schedule exists."
+        },
+        "departure_time": {
+          "name": "Departure time",
+          "description": "Time the car should be ready by."
+        },
+        "days": {
+          "name": "Days",
+          "description": "Days the schedule applies to. WEEKDAY and WEEKEND expand to the individual days."
+        },
+        "target_type": {
+          "name": "Target type",
+          "description": "NONE, SOC (percent), RANGE (km) or KWH (energy to add)."
+        },
+        "target_value": {
+          "name": "Target value",
+          "description": "Value for SOC (1-100 %), RANGE (km) or KWH. Required unless target type is NONE."
+        },
+        "active": {
+          "name": "Active",
+          "description": "Whether the schedule is active."
+        }
+      }
+    },
+    "clear_smart_charging_schedule": {
+      "name": "Clear smart charging schedule",
+      "description": "Disable a smart-charging schedule, keeping it for later re-use.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry ID",
+          "description": "Optional: specific config entry id to target (when multiple entries)."
+        },
+        "service_location_id": {
+          "name": "Service Location ID",
+          "description": "Optional: ID of the site (leave empty if only one site)."
+        },
+        "connector_id": {
+          "name": "Connector ID",
+          "description": "Optional: connector number (1 or 2, leave empty if only one)."
+        },
+        "station_serial": {
+          "name": "Charging station serial number",
+          "description": "Select the station when connector numbers occur on multiple stations."
+        },
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Optional: ID of the schedule, as shown in the smart charging schedule sensor attributes. Required when more than one schedule exists."
         }
       }
     }
@@ -448,6 +550,9 @@
           "stopped": "Stopped",
           "smart": "Smart"
         }
+      },
+      "smart_charging_schedule": {
+        "name": "Smart charging schedule"
       },
       "evcc_state": {
         "name": "EVCC state"
