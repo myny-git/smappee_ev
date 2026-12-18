@@ -133,6 +133,36 @@
     },
     "unload_failed": {
       "message": "Niet alle Smappee EV-platformen konden worden gestopt. Herstart Home Assistant om de integratie volledig te stoppen."
+    },
+    "schedule_days_required": {
+      "message": "Er is minstens één dag vereist voor het slimme laadschema."
+    },
+    "schedule_day_invalid": {
+      "message": "Ongeldige dag voor het slimme laadschema: {day}. Gebruik MONDAY tot SUNDAY, WEEKDAY of WEEKEND."
+    },
+    "schedule_departure_invalid": {
+      "message": "Ongeldige vertrektijd voor het slimme laadschema: {departure_time}."
+    },
+    "schedule_target_invalid": {
+      "message": "Ongeldig doeltype voor het slimme laadschema: {target_type}. Gebruik NONE, SOC, RANGE of KWH."
+    },
+    "schedule_target_value_required": {
+      "message": "Een doelwaarde is verplicht wanneer het doeltype {target_type} is."
+    },
+    "schedule_target_value_not_allowed": {
+      "message": "Een doelwaarde is niet toegestaan wanneer het doeltype NONE is."
+    },
+    "schedule_target_value_invalid": {
+      "message": "Ongeldige doelwaarde {target_value} voor doeltype {target_type}. SOC moet een geheel percentage van 1 tot 100 zijn; RANGE en KWH moeten positief zijn."
+    },
+    "schedule_not_found": {
+      "message": "Geen slim laadschema met ID {schedule_id} gevonden op deze connector."
+    },
+    "ambiguous_schedule": {
+      "message": "Er bestaat meer dan één slim laadschema op deze connector. Geef schedule_id op om er een te kiezen."
+    },
+    "load_management_unavailable": {
+      "message": "De huidige slimme laadschema's konden niet worden gelezen, dus er is niets gewijzigd."
     }
   },
   "services": {
@@ -273,6 +303,78 @@
         "station_serial": {
           "name": "Serienummer laadstation",
           "description": "Selecteer het laadstation wanneer hetzelfde connectornummer op meerdere stations voorkomt."
+        }
+      }
+    },
+    "set_smart_charging_schedule": {
+      "name": "Slim laadschema instellen",
+      "description": "Een slim laadschema instellen (vertrektijd, dagen, optioneel SoC-/bereik-/kWh-doel). Werkt het opgegeven of enige bestaande schema bij, of maakt er een aan; andere schema's blijven behouden.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Configuratie-item-ID",
+          "description": "Optioneel: specifieke configuratie-item-ID (bij meerdere items)."
+        },
+        "service_location_id": {
+          "name": "Service Location ID",
+          "description": "Optioneel: ID van de locatie (leeg laten als er maar één locatie is)."
+        },
+        "connector_id": {
+          "name": "Connector-ID",
+          "description": "Optioneel: connectornummer (1 of 2, leeg laten als er maar één is)."
+        },
+        "station_serial": {
+          "name": "Serienummer van het laadstation",
+          "description": "Selecteer het station wanneer connectornummers op meerdere stations voorkomen."
+        },
+        "schedule_id": {
+          "name": "Schema-ID",
+          "description": "Optioneel: ID van het schema, zoals getoond in de attributen van de sensor voor het slimme laadschema. Verplicht wanneer er meer dan één schema bestaat."
+        },
+        "departure_time": {
+          "name": "Vertrektijd",
+          "description": "Tijd waarop de auto klaar moet zijn."
+        },
+        "days": {
+          "name": "Dagen",
+          "description": "Dagen waarop het schema van toepassing is. WEEKDAY en WEEKEND worden uitgevouwen naar de afzonderlijke dagen."
+        },
+        "target_type": {
+          "name": "Doeltype",
+          "description": "NONE, SOC (procent), RANGE (km) of KWH (toe te voegen energie)."
+        },
+        "target_value": {
+          "name": "Doelwaarde",
+          "description": "Waarde voor SOC (1-100 %), RANGE (km) of KWH. Verplicht tenzij het doeltype NONE is."
+        },
+        "active": {
+          "name": "Actief",
+          "description": "Of het schema actief is."
+        }
+      }
+    },
+    "clear_smart_charging_schedule": {
+      "name": "Slim laadschema uitschakelen",
+      "description": "Een slim laadschema uitschakelen en bewaren voor later gebruik.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Configuratie-item-ID",
+          "description": "Optioneel: specifieke configuratie-item-ID (bij meerdere items)."
+        },
+        "service_location_id": {
+          "name": "Service Location ID",
+          "description": "Optioneel: ID van de locatie (leeg laten als er maar één locatie is)."
+        },
+        "connector_id": {
+          "name": "Connector-ID",
+          "description": "Optioneel: connectornummer (1 of 2, leeg laten als er maar één is)."
+        },
+        "station_serial": {
+          "name": "Serienummer van het laadstation",
+          "description": "Selecteer het station wanneer connectornummers op meerdere stations voorkomen."
+        },
+        "schedule_id": {
+          "name": "Schema-ID",
+          "description": "Optioneel: ID van het schema, zoals getoond in de attributen van de sensor voor het slimme laadschema. Verplicht wanneer er meer dan één schema bestaat."
         }
       }
     }

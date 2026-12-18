@@ -13,7 +13,13 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import config_validation as cv
 import probatio as vol
 
-from .api.device_handle import SmappeeDeviceHandle
+from .api.device_handle import (
+    SCHEDULE_DAY_GROUPS,
+    SCHEDULE_DAY_TYPES,
+    SCHEDULE_TARGET_TYPES,
+    SmappeeDeviceHandle,
+    SmappeeScheduleError,
+)
 from .const import CHARGING_MODES, DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT, DOMAIN
 from .helpers import connector_percentage_setpoint, dashboard_mode
 from .models.runtime_data import RuntimeData, RuntimeMode, SmappeeSiteRuntime
@@ -46,7 +52,7 @@ def _service_validation_error(
     return ServiceValidationError(
         translation_domain=DOMAIN,
         translation_key=translation_key,
-        translation_placeholders=_translation_placeholders(**placeholders),
+        translation_placeholders=_translation_placeholders(**placeholders) or None,
     )
 
 
@@ -54,7 +60,7 @@ def _home_assistant_error(translation_key: str, **placeholders: object) -> HomeA
     return HomeAssistantError(
         translation_domain=DOMAIN,
         translation_key=translation_key,
-        translation_placeholders=_translation_placeholders(**placeholders),
+        translation_placeholders=_translation_placeholders(**placeholders) or None,
     )
 
 
@@ -247,9 +253,19 @@ def _get_connector_state(
 def _schedule_dashboard_refresh_for_client(
     hass: HomeAssistant, client: SmappeeDeviceHandle
 ) -> None:
-    """Schedule the owning coordinator to refresh slow Dashboard data after a write."""
+    """Schedule the owning coordinator to refresh slow Dashboard data after a write.
+
+    Best-effort only: this runs from async_write's refresh callback, including
+    after a failed write, so it must never raise and mask the real error
+    (e.g. a translated ServiceValidationError) from the service call.
+    """
     client_uuid = getattr(client, "smart_device_uuid", None)
-    for runtime_data in _iter_loaded_runtimes(hass):
+    try:
+        runtimes = _iter_loaded_runtimes(hass)
+    except Exception:
+        _LOGGER.debug("Dashboard refresh scheduling skipped", exc_info=True)
+        return
+    for runtime_data in runtimes:
         for site in runtime_data.sites.values():
             for bucket in site.stations.values():
                 coord = bucket.station_coordinator
@@ -354,6 +370,8 @@ async def _async_call_connector_client(
         )
     except ConfigEntryAuthFailed as err:
         raise _reauth_required_error(hass, client) from err
+    except SmappeeScheduleError as err:
+        raise _service_validation_error(err.translation_key, **err.placeholders) from err
     except Exception as err:
         raise _home_assistant_error(
             "connector_service_failed",
@@ -480,6 +498,51 @@ async def handle_set_current(call: ServiceCall) -> None:
         )
 
 
+def _parse_departure_time(value: object) -> tuple[int, int]:
+    """Accept an HA time value or an HH:MM[:SS] string."""
+    hour = getattr(value, "hour", None)
+    minute = getattr(value, "minute", None)
+    if isinstance(hour, int) and isinstance(minute, int):
+        return hour, minute
+    parts = str(value).strip().split(":")
+    try:
+        hour, minute = int(parts[0]), int(parts[1])
+    except (IndexError, ValueError):
+        raise _service_validation_error(
+            "schedule_departure_invalid", departure_time=value
+        ) from None
+    if not 0 <= hour <= 23 or not 0 <= minute <= 59:
+        raise _service_validation_error("schedule_departure_invalid", departure_time=value)
+    return hour, minute
+
+
+async def handle_set_smart_charging_schedule(call: ServiceCall) -> None:
+    hours, minutes = _parse_departure_time(call.data["departure_time"])
+    await async_handle_connector_service(
+        call.hass,
+        call,
+        "set_smart_charging_schedule",
+        {
+            "departure_hours": hours,
+            "departure_minutes": minutes,
+            "days": list(call.data["days"]),
+            "target_type": call.data.get("target_type", "NONE"),
+            "target_value": call.data.get("target_value"),
+            "schedule_id": call.data.get("schedule_id"),
+            "active": call.data.get("active", True),
+        },
+    )
+
+
+async def handle_clear_smart_charging_schedule(call: ServiceCall) -> None:
+    await async_handle_connector_service(
+        call.hass,
+        call,
+        "clear_smart_charging_schedule",
+        {"schedule_id": call.data.get("schedule_id")},
+    )
+
+
 # ----------------------------
 # Service registration
 # ----------------------------
@@ -529,6 +592,41 @@ SET_CURRENT_SCHEMA = vol.Schema(
 )
 
 
+_TARGETING_FIELDS = {
+    vol.Optional("config_entry_id"): cv.string,
+    vol.Optional("service_location_id"): cv.positive_int,
+    vol.Optional("connector_id"): cv.positive_int,
+    vol.Optional("station_serial"): vol.All(cv.string, vol.Length(min=1)),
+}
+
+SET_SCHEDULE_SCHEMA = vol.Schema(
+    {
+        **_TARGETING_FIELDS,
+        vol.Optional("schedule_id"): vol.All(cv.string, vol.Length(min=1)),
+        vol.Required("departure_time"): cv.time,
+        vol.Required("days"): vol.All(
+            cv.ensure_list,
+            [vol.All(str, str.upper, vol.In([*SCHEDULE_DAY_TYPES, *SCHEDULE_DAY_GROUPS]))],
+            vol.Length(min=1),
+        ),
+        vol.Optional("target_type", default="NONE"): vol.All(
+            str, str.upper, vol.In(SCHEDULE_TARGET_TYPES)
+        ),
+        vol.Optional("target_value"): vol.All(
+            vol.Coerce(float), vol.Range(min=0, min_included=False)
+        ),
+        vol.Optional("active", default=True): cv.boolean,
+    }
+)
+
+CLEAR_SCHEDULE_SCHEMA = vol.Schema(
+    {
+        **_TARGETING_FIELDS,
+        vol.Optional("schedule_id"): vol.All(cv.string, vol.Length(min=1)),
+    }
+)
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the integration actions once, independent of config entries."""
@@ -545,3 +643,15 @@ def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN, "set_charging_mode", handle_set_charging_mode, SET_MODE_SCHEMA
     )
     hass.services.async_register(DOMAIN, "set_current", handle_set_current, SET_CURRENT_SCHEMA)
+    hass.services.async_register(
+        DOMAIN,
+        "set_smart_charging_schedule",
+        handle_set_smart_charging_schedule,
+        SET_SCHEDULE_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "clear_smart_charging_schedule",
+        handle_clear_smart_charging_schedule,
+        CLEAR_SCHEDULE_SCHEMA,
+    )

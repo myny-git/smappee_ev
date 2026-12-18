@@ -983,8 +983,8 @@ class SmappeeSmartChargingScheduleSensor(SmappeeConnectorEntity, SensorEntity):
     The value is the departure time (HH:MM) of the next upcoming schedule;
     every schedule with its target is in the attributes. Schedules come from
     the Dashboard load-management payload the coordinator already refreshes,
-    so this adds no extra API calls. Setting schedules stays in the app for
-    now (#287).
+    so this adds no extra API calls. Schedules can be set with the
+    set_smart_charging_schedule action (#287).
     """
 
     _attr_translation_key = "smart_charging_schedule"

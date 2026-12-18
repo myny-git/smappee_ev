@@ -965,7 +965,7 @@ class TestServiceRegistration:
         services.async_setup_services(mock_hass)
 
         # Check that all services were registered
-        assert mock_hass.services.async_register.call_count == 6
+        assert mock_hass.services.async_register.call_count == 8
 
         # Check specific service registrations
         calls = mock_hass.services.async_register.call_args_list
@@ -977,6 +977,8 @@ class TestServiceRegistration:
         assert "resume_charging" in service_names
         assert "set_charging_mode" in service_names
         assert "set_current" in service_names
+        assert "set_smart_charging_schedule" in service_names
+        assert "clear_smart_charging_schedule" in service_names
 
 
 class TestServiceSchemas:
