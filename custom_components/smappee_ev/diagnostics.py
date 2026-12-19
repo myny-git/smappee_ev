@@ -9,6 +9,7 @@ from collections.abc import Sized
 from contextlib import suppress
 from datetime import datetime, timedelta
 from hashlib import sha256
+from math import isfinite
 import re
 import time
 from typing import Any
@@ -19,6 +20,7 @@ from homeassistant.loader import async_get_integration
 
 from .api.dashboard_client import DashboardRequestStats
 from .api.discovery import measurement_role
+from .coordinators.power import mqtt_channel_topic
 from .models.mqtt_diagnostics import MqttRouteDiagnosticTarget, MqttRoutingDiagnostics
 from .models.runtime_data import (
     DashboardRecoveryDiagnostics,
@@ -26,7 +28,7 @@ from .models.runtime_data import (
     SmappeeEvConfigEntry,
     SmappeeStationRuntime,
 )
-from .models.state import IntegrationData, StationState
+from .models.state import HighLevelConfigMap, IntegrationData, StationState
 from .mqtt_setup import mqtt_routing_diagnostics
 
 REDACT_KEYS = {
@@ -649,6 +651,110 @@ def _mqtt_routing_info(
     }
 
 
+_METER_PATH = re.compile(
+    r"\$\.(?:channelData|activePowerData|reactivePowerData|currentData|"
+    r"phaseVoltageData|lineVoltageData|importActiveEnergyData|exportActiveEnergyData)"
+    r"\[[0-9]{1,4}\]"
+)
+_METER_METRICS = (
+    "activePower",
+    "reactivePower",
+    "current",
+    "meterReadings",
+    "phaseVoltage",
+    "lineVoltage",
+    "powerFactor",
+)
+
+
+def _meter_aspects(paths: object) -> list[dict[str, Any]]:
+    """Keep only indexed meter paths, numeric multipliers and phase labels."""
+    aspects: list[dict[str, Any]] = []
+    if not isinstance(paths, list):
+        return aspects
+    for item in paths:
+        if not isinstance(item, dict):
+            continue
+        path = item.get("path")
+        if not isinstance(path, str) or not _METER_PATH.fullmatch(path):
+            continue
+        aspect: dict[str, Any] = {"path": path}
+        multiplier = item.get("multiplier")
+        if type(multiplier) is int or (isinstance(multiplier, float) and isfinite(multiplier)):
+            aspect["multiplier"] = multiplier
+        if item.get("label") in ("PHASEA", "PHASEB", "PHASEC", "L1", "L2", "L3"):
+            aspect["label"] = item["label"]
+        aspects.append(aspect)
+    return aspects
+
+
+def _meter_channels(source: dict[str, Any]) -> dict[str, Any]:
+    """Describe potential CT channels without copying credentials or custom topics."""
+    channels = source.get("updateChannels")
+    if not isinstance(channels, dict):
+        return {}
+    result = {}
+    for metric in _METER_METRICS:
+        channel = channels.get(metric)
+        if not isinstance(channel, dict) or not (topic := mqtt_channel_topic(channel)):
+            continue
+        result[metric] = {
+            "topic": _diagnostic_topic(topic)
+            if re.fullmatch(r"servicelocation/[^/]+/power", topic)
+            else _topic_alias("topic", topic),
+            "aspect_paths": _meter_aspects(channel.get("aspectPaths")),
+        }
+    return result
+
+
+def _measurement_code(value: object) -> str | None:
+    """Only include Dashboard enum codes, never free-form descriptions."""
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Z][A-Z_]{0,63}", value) else None
+
+
+def _unmapped_measurements(configs: HighLevelConfigMap) -> dict[str, Any]:
+    """Inspect all cached locations before MQTT discovery filters out submeters (#366)."""
+    measurements = []
+    available = False
+    for location, config in enumerate(configs.values(), start=1):
+        rows = config.get("measurements") if isinstance(config, dict) else None
+        if not isinstance(rows, list):
+            continue
+        available = True
+        for index, row in enumerate(rows, start=1):
+            if not isinstance(row, dict) or measurement_role(row) is not None:
+                continue
+            appliance = row.get("appliance")
+            if not isinstance(appliance, dict):
+                appliance = {}
+            actuals = row.get("actuals")
+            if not isinstance(actuals, list):
+                actuals = []
+            identifiers = _measurement_identifiers(row)["identifier_fields_present"]
+            if row.get("id") not in (None, ""):
+                identifiers.append("id")
+            if appliance.get("id") not in (None, ""):
+                identifiers.append("appliance_id")
+            measurements.append(
+                {
+                    "location_alias": f"location_{location}",
+                    "measurement_index": index,
+                    "type": _measurement_code(row.get("type")),
+                    "category": _measurement_code(row.get("category")),
+                    "appliance_type": _measurement_code(appliance.get("type")),
+                    "name_present": bool(row.get("name")),
+                    "identifier_fields_present": identifiers,
+                    "channels": _meter_channels(row),
+                    "actuals": [
+                        {"actual_index": i, "channels": _meter_channels(actual)}
+                        for i, actual in enumerate(actuals, start=1)
+                        if isinstance(actual, dict)
+                    ],
+                }
+            )
+    return {"available": available, "count": len(measurements), "measurements": measurements}
+
+
 def _classify_appliance_measurement(meas: dict[str, Any]) -> dict[str, Any]:
     """Return the shared production classification for diagnostics."""
     category = meas.get("category")
@@ -1075,6 +1181,7 @@ async def async_get_config_entry_diagnostics(
                 "mqtt_connected_any": mqtt_connected_any,
                 "mqtt": _mqtt_info(mqtt_obj, sensitive_values),
                 "mqtt_routing": _mqtt_routing_info(routing_states, site),
+                "unmapped_measurements": _unmapped_measurements(site.highlevel_configs),
             }
         )
         # per-station and connectors inside same site loop

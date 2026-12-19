@@ -100,6 +100,19 @@ number platform setup, preserving entity IDs and user customizations. If duplica
 entries already exist, they are retained and a warning is logged; they are not
 automatically deleted.
 
+### Diagnostics for unrecognised measurements
+
+If a CT submeter is missing, download diagnostics from the Smappee EV entry in
+**Settings → Devices & services**. Under `data.sites_detail`, each site's
+`unmapped_measurements` section lists measurements that discovery skipped,
+including available MQTT array indexes, phase labels and multipliers.
+The section omits appliance names, raw identifiers and MQTT credentials.
+Review the file before sharing it.
+
+If `available` is false, wait for Dashboard discovery to complete and download
+the report again. A count of zero with `available` true means that discovery
+recognised all listed measurement types.
+
 ### Home battery measurements
 
 Smappee measurements configured as `STORAGE` automatically add battery sensors to
