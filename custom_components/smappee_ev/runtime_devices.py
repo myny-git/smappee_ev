@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .const import CONFIGURATION_URL, DOMAIN, MANUFACTURER
+from .coordinator import SmappeeSiteCoordinator
 from .device_hierarchy import (
     ConnectorDevicePlan,
     blocked_connector_conversions,
@@ -102,6 +103,19 @@ def _register_sites_and_stations(
             model=site_device_model(site.gateway_type),
             serial_number=str(gateway_serial) if gateway_serial else None,
         )
+
+        if isinstance(site.site_coordinator, SmappeeSiteCoordinator):
+            for meter in site.site_coordinator.submeters.values():
+                identifier = meter.identifier(site_sid)
+                reserved_identifiers.add(identifier)
+                registry.async_get_or_create(
+                    config_entry_id=entry.entry_id,
+                    identifiers={identifier},
+                    manufacturer=MANUFACTURER,
+                    model="CT submeter",
+                    name=meter.name,
+                    via_device_id=site_device.id,
+                )
 
         for station_uuid, bucket in site.stations.items():
             station_serial = bucket.charging_station_serial
@@ -231,6 +245,10 @@ def current_device_identifiers(entry: SmappeeEvConfigEntry) -> set[str]:
         identifiers.add(rd.status_coordinator.unique_id_prefix)
     for sid, site in rd.sites.items():
         identifiers.add(site_device_identifier(sid)[1])
+        if isinstance(site.site_coordinator, SmappeeSiteCoordinator):
+            identifiers.update(
+                meter.identifier(sid)[1] for meter in site.site_coordinator.submeters.values()
+            )
         for bucket in site.stations.values():
             serial = bucket.charging_station_serial
             if not serial:

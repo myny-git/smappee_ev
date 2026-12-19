@@ -24,8 +24,10 @@ from homeassistant.const import (
     UnitOfElectricPotential,
     UnitOfEnergy,
     UnitOfPower,
+    UnitOfReactivePower,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -34,6 +36,7 @@ from .api.device_handle import SmappeeDeviceHandle
 from .coordinator import SmappeeCoordinator, SmappeeSiteCoordinator
 from .coordinators.session_tracking import SESSION_EXPLICIT_MIN_REFRESH_INTERVAL
 from .coordinators.status import SmappeeStatusCoordinator
+from .coordinators.submeters import MeterReading, Submeter
 from .entity import (
     SmappeeConnectorEntity,
     SmappeeConnectorMqttEntity,
@@ -94,6 +97,10 @@ async def async_setup_entry(
             entities.append(StationPvCurrents(site_coord, None, sid_int, f"site-{sid}"))
 
         if isinstance(site_coord, SmappeeSiteCoordinator):
+            for meter in site_coord.submeters.values():
+                for reading in meter.readings.values():
+                    cls = SubmeterEnergy if reading.metric.startswith("energy_") else SubmeterSensor
+                    entities.append(cls(site_coord, sid_int, meter, reading))
             storage_metrics = site_coord.storage_measurements.metrics
             if "power" in storage_metrics:
                 entities.append(SiteBatteryPower(site_coord, sid_int))
@@ -499,6 +506,61 @@ class RestoredEnergyStationSensor(SmappeeSitePowerEntity, RestoreSensor):
     async def async_added_to_hass(self) -> None:
         await SmappeeSiteEntity.async_added_to_hass(self)
         await _async_restore_last_total_value(self)
+
+
+class SubmeterEntity(SmappeeSitePowerEntity[SmappeeSiteCoordinator]):
+    """One measurement belonging to an appliance device below the site."""
+
+    def __init__(
+        self, coordinator: SmappeeSiteCoordinator, sid: int, meter: Submeter, reading: MeterReading
+    ) -> None:
+        self._meter = meter
+        self._reading = reading
+        self._mqtt_field = reading.mqtt_field
+        self._attr_translation_key = reading.metric
+        self._attr_entity_registry_enabled_default = reading.metric in ("power", "energy_import")
+        super().__init__(coordinator, sid, unique_suffix=f"sensor:{reading.mqtt_field}")
+
+    @property
+    @override
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(identifiers={self._meter.identifier(self._sid)}, name=self._meter.name)
+
+
+class SubmeterEnergy(SubmeterEntity, RestoredEnergyStationSensor):
+    """Keep the same restore and meter reset policy as site energy counters."""
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        return self._total_increasing_value(self._reading.value)
+
+
+class SubmeterSensor(SubmeterEntity, SensorEntity):
+    """Live CT readings, with only total active power enabled by default."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self, coordinator: SmappeeSiteCoordinator, sid: int, meter: Submeter, reading: MeterReading
+    ) -> None:
+        super().__init__(coordinator, sid, meter, reading)
+        if reading.metric.startswith("power_factor_"):
+            self._attr_device_class = SensorDeviceClass.POWER_FACTOR
+        elif reading.metric.startswith("current_"):
+            self._attr_device_class = SensorDeviceClass.CURRENT
+            self._attr_native_unit_of_measurement = UnitOfElectricCurrent.AMPERE
+        elif reading.metric == "reactive_power":
+            self._attr_device_class = SensorDeviceClass.REACTIVE_POWER
+            self._attr_native_unit_of_measurement = UnitOfReactivePower.VOLT_AMPERE_REACTIVE
+        else:
+            self._attr_device_class = SensorDeviceClass.POWER
+            self._attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        return self._reading.value
 
 
 class RestoredEnergyConnectorSensor(SmappeeConnectorMqttEntity, RestoreSensor):

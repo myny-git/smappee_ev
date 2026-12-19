@@ -43,7 +43,15 @@ def split_highlevel_configs_by_scope(
         specs = parse_mqtt_channel_specs_from_highlevel(sid, cfg)
         if any(
             spec.role
-            in {"grid", "production", "storage", "consumption", "production_total", "always_on"}
+            in {
+                "grid",
+                "production",
+                "storage",
+                "submeter",
+                "consumption",
+                "production_total",
+                "always_on",
+            }
             for spec in specs
         ):
             site_configs[sid] = cfg

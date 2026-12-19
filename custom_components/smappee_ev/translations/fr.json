@@ -355,6 +355,30 @@
       }
     },
     "sensor": {
+      "reactive_power": {
+        "name": "Puissance réactive"
+      },
+      "energy_export": {
+        "name": "Énergie exportée"
+      },
+      "power_l1": {
+        "name": "Puissance L1"
+      },
+      "power_factor_l1": {
+        "name": "Facteur de puissance L1"
+      },
+      "power_l2": {
+        "name": "Puissance L2"
+      },
+      "power_factor_l2": {
+        "name": "Facteur de puissance L2"
+      },
+      "power_l3": {
+        "name": "Puissance L3"
+      },
+      "power_factor_l3": {
+        "name": "Facteur de puissance L3"
+      },
       "battery_power": {
         "name": "Puissance de la batterie"
       },

@@ -14,6 +14,7 @@ from custom_components.smappee_ev.diagnostics import (
     _dashboard_info,
     _diagnostic_topic,
     _handle_info,
+    _meter_diagnostics,
     _mqtt_client_count,
     _mqtt_info,
     _mqtt_routing_info,
@@ -24,7 +25,6 @@ from custom_components.smappee_ev.diagnostics import (
     _redact_text_values,
     _safe_len,
     _safe_sorted,
-    _unmapped_measurements,
     async_get_config_entry_diagnostics,
 )
 from custom_components.smappee_ev.models.mqtt_diagnostics import (
@@ -234,7 +234,7 @@ def mock_config_entry(mock_runtime_data):
     return entry
 
 
-async def test_unmapped_measurements_in_site_diagnostics(hass, mock_config_entry):
+async def test_submeter_measurements_in_site_diagnostics(hass, mock_config_entry):
     """Include CT paths from a site without relying on the charger's filtered specs."""
     topic = "servicelocation/private-location/power"
     power = {
@@ -278,7 +278,8 @@ async def test_unmapped_measurements_in_site_diagnostics(hass, mock_config_entry
     }
     original = json.dumps(site.highlevel_configs)
     diagnostics = await async_get_config_entry_diagnostics(hass, mock_config_entry)
-    info = diagnostics["sites_detail"][0]["unmapped_measurements"]
+    assert diagnostics["sites_detail"][0]["unmapped_measurements"]["count"] == 0
+    info = diagnostics["sites_detail"][0]["submeters"]
     assert info["available"] is True
     assert info["count"] == 1
     (meter,) = info["measurements"]
@@ -303,8 +304,14 @@ async def test_unmapped_measurements_in_site_diagnostics(hass, mock_config_entry
 
 def test_unmapped_measurements_filter_untrusted_fields_and_handle_missing_config():
     """A missing Dashboard cache differs from a cache with no extra meters."""
-    assert _unmapped_measurements({}) == {"available": False, "count": 0, "measurements": []}
-    assert _unmapped_measurements({1: {"measurements": []}})["available"] is True
+    assert _meter_diagnostics({})["unmapped_measurements"] == {
+        "available": False,
+        "count": 0,
+        "measurements": [],
+    }
+    assert (
+        _meter_diagnostics({1: {"measurements": []}})["unmapped_measurements"]["available"] is True
+    )
     row = {
         "type": "APPLIANCE",
         "category": "private location",
@@ -325,9 +332,9 @@ def test_unmapped_measurements_filter_untrusted_fields_and_handle_missing_config
             "meterReadings": {"protocol": "MQTT", "name": "private", "aspectPaths": None},
         },
     }
-    info = _unmapped_measurements(
+    info = _meter_diagnostics(
         {1: {"measurements": [None, row]}, 2: {"measurements": [{"type": "OTHER"}]}, 3: {}}
-    )
+    )["unmapped_measurements"]
     assert info["count"] == 2
     first, second = info["measurements"]
     assert first["location_alias"] != second["location_alias"]

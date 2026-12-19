@@ -355,6 +355,30 @@
       }
     },
     "sensor": {
+      "reactive_power": {
+        "name": "Blindleistung"
+      },
+      "energy_export": {
+        "name": "Energieeinspeisung"
+      },
+      "power_l1": {
+        "name": "Leistung L1"
+      },
+      "power_factor_l1": {
+        "name": "Leistungsfaktor L1"
+      },
+      "power_l2": {
+        "name": "Leistung L2"
+      },
+      "power_factor_l2": {
+        "name": "Leistungsfaktor L2"
+      },
+      "power_l3": {
+        "name": "Leistung L3"
+      },
+      "power_factor_l3": {
+        "name": "Leistungsfaktor L3"
+      },
       "battery_power": {
         "name": "Batterieleistung"
       },

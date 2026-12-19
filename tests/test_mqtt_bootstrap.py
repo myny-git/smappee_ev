@@ -11,6 +11,7 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
 import pytest
 
@@ -69,6 +70,10 @@ from custom_components.smappee_ev.mqtt_recovery import (
     _async_recover,
     _schedule_reload,
     start_recovery,
+)
+from custom_components.smappee_ev.runtime_devices import (
+    current_device_identifiers,
+    register_runtime_devices,
 )
 from custom_components.smappee_ev.runtime_lifecycle import async_shutdown_runtime_resources
 from tests.ha_common import MockConfigEntry, async_fire_time_changed
@@ -344,6 +349,58 @@ async def test_incomplete_bootstrap_keeps_previous_snapshot(hass, entry, online,
     online.sites[1].measurement_location_ids.append(2)
     await async_save_snapshot(hass, entry, online)
     assert await async_load_snapshot(hass, entry) == before
+
+
+async def test_cached_submeter_routes_and_registry(hass, entry, online):
+    """Keep device identity and independent MQTT freshness in monitoring mode."""
+    measurements = online.sites[1].highlevel_configs[1]["measurements"]
+    channel = deepcopy(measurements[0]["updateChannels"]["activePower"])
+    channel["aspectPaths"] = [{"path": "$.activePowerData[3]"}]
+    measurements.append(
+        {
+            "type": "APPLIANCE",
+            "id": 42,
+            "name": "Boiler",
+            "updateChannels": {"activePower": channel},
+        }
+    )
+    snapshot = snapshot_from_runtime(online, entry)
+    for spec in snapshot["sites"][0]["specs"]:
+        if spec["role"] != "submeter":
+            # Existing installations may have a pre-beta snapshot.
+            del spec["meter_id"], spec["meter_name"]
+    cached = build_cached_runtime(hass, entry, dashboard(), snapshot)
+    entry.runtime_data = cached
+    try:
+        register_runtime_devices(hass, entry)
+        registry = dr.async_get(hass)
+        identifier = "submeter:1:1:42"
+        assert identifier in current_device_identifiers(entry)
+        device = registry.async_get_device_by_identifier((DOMAIN, identifier), entry.entry_id)
+        assert device.name == "Boiler"
+        assert (
+            device.via_device_id
+            == registry.async_get_device_by_identifier((DOMAIN, "site:1"), entry.entry_id).id
+        )
+        added = MagicMock()
+        await sensor.async_setup_entry(hass, entry, added)
+        power = next(
+            e
+            for e in added.call_args.args[0]
+            if isinstance(e, sensor.SubmeterSensor) and e.translation_key == "power"
+        )
+        mqtt = cached.mqtt[1]
+        mqtt._on_conn(True)
+        mqtt._on_properties(TOPIC, {"activePowerData": [11, 12, 13]})
+        assert power.available is False
+        mqtt._on_properties(TOPIC, {"activePowerData": [11, 12, 13, 14]})
+        assert power.available is True
+        assert power.native_value == 14
+        assert cached.sites[1].site_coordinator.data.site.grid_power_total == 11
+        mqtt._on_conn(False)
+        assert power.available is False
+    finally:
+        await async_shutdown_runtime_resources(cached)
 
 
 async def test_cached_runtime_routes_live_data_and_preserves_ids(hass, entry, snapshot, online):

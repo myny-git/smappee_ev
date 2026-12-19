@@ -712,9 +712,9 @@ def _measurement_code(value: object) -> str | None:
     return value if isinstance(value, str) and re.fullmatch(r"[A-Z][A-Z_]{0,63}", value) else None
 
 
-def _unmapped_measurements(configs: HighLevelConfigMap) -> dict[str, Any]:
-    """Inspect all cached locations before MQTT discovery filters out submeters (#366)."""
-    measurements = []
+def _meter_diagnostics(configs: HighLevelConfigMap) -> dict[str, Any]:
+    """Separate supported CT mappings from unrecognised measurements (#366)."""
+    groups: dict[str, list[dict[str, Any]]] = {"submeters": [], "unmapped_measurements": []}
     available = False
     for location, config in enumerate(configs.values(), start=1):
         rows = config.get("measurements") if isinstance(config, dict) else None
@@ -722,8 +722,12 @@ def _unmapped_measurements(configs: HighLevelConfigMap) -> dict[str, Any]:
             continue
         available = True
         for index, row in enumerate(rows, start=1):
-            if not isinstance(row, dict) or measurement_role(row) is not None:
+            if not isinstance(row, dict):
                 continue
+            role = measurement_role(row)
+            if role not in (None, "submeter"):
+                continue
+            measurements = groups["submeters" if role else "unmapped_measurements"]
             appliance = row.get("appliance")
             if not isinstance(appliance, dict):
                 appliance = {}
@@ -752,7 +756,10 @@ def _unmapped_measurements(configs: HighLevelConfigMap) -> dict[str, Any]:
                     ],
                 }
             )
-    return {"available": available, "count": len(measurements), "measurements": measurements}
+    return {
+        key: {"available": available, "count": len(items), "measurements": items}
+        for key, items in groups.items()
+    }
 
 
 def _classify_appliance_measurement(meas: dict[str, Any]) -> dict[str, Any]:
@@ -1181,7 +1188,7 @@ async def async_get_config_entry_diagnostics(
                 "mqtt_connected_any": mqtt_connected_any,
                 "mqtt": _mqtt_info(mqtt_obj, sensitive_values),
                 "mqtt_routing": _mqtt_routing_info(routing_states, site),
-                "unmapped_measurements": _unmapped_measurements(site.highlevel_configs),
+                **_meter_diagnostics(site.highlevel_configs),
             }
         )
         # per-station and connectors inside same site loop

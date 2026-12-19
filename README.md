@@ -100,18 +100,38 @@ number platform setup, preserving entity IDs and user customizations. If duplica
 entries already exist, they are retained and a warning is logged; they are not
 automatically deleted.
 
+### CT submeters (2026.12.2-beta.1)
+
+Smappee EV automatically adds a device under the site for each non-charger
+`APPLIANCE` with supported MQTT measurements. The device uses the name configured
+in Smappee. After adding or renaming a meter in Smappee, reload the integration
+to refresh the devices.
+
+**Power** (W) and **Energy import** (kWh) are enabled by default when available.
+On the device page you can also enable energy export, reactive power and
+per-phase power, current and power factor. The integration uses the phases and
+channels configured for each meter. It only calculates a phase's power factor
+when active and reactive power arrive in the same message. The ratio is
+`P / √(P² + Q²)` and is unknown when both values are zero.
+
+Energy totals come from the meter counters. A missing phase leaves the previous
+total in place. Each sensor becomes unavailable after five minutes without a
+valid reading. Submeters do not change the existing household consumption,
+grid, solar, battery or EV measurements.
+
 ### Diagnostics for unrecognised measurements
 
 If a CT submeter is missing, download diagnostics from the Smappee EV entry in
 **Settings → Devices & services**. Under `data.sites_detail`, each site's
-`unmapped_measurements` section lists measurements that discovery skipped,
+`submeters` section lists recognised meters and `unmapped_measurements` lists
+measurements that discovery skipped,
 including available MQTT array indexes, phase labels and multipliers.
-The section omits appliance names, raw identifiers and MQTT credentials.
+Both sections omit appliance names, raw identifiers and MQTT credentials.
 Review the file before sharing it.
 
 If `available` is false, wait for Dashboard discovery to complete and download
-the report again. A count of zero with `available` true means that discovery
-recognised all listed measurement types.
+the report again. A count of zero in `unmapped_measurements` with `available`
+true means that discovery recognised all listed measurement types.
 
 ### Home battery measurements
 
