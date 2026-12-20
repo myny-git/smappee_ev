@@ -19,12 +19,15 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Keep the minimum HA pair fixed. The latest pair and shared tools
+    # remain eligible for automatic updates.
+    exclude-paths:
+      - "requirements-test.txt"
     groups:
       python-dependencies:
         patterns:
           - "*"
     ignore:
-      # homeassistant is pinned to the minimum supported release. Bump it by hand,
-      # together with pytest-homeassistant in requirements-test.txt.
+      # Keep the MQTT smoke test on the same minimum release.
       - dependency-name: "homeassistant"
 

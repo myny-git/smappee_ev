@@ -1,18 +1,8 @@
 ############################################################
 # Test requirements for the minimum supported Home Assistant release
 ############################################################
-# Minimum supported Home Assistant release (hacs.json). Like
-# requirements-test-latest.txt, it uses Home Assistant's own pytest-homeassistant
-# package, which pins the matching homeassistant version.
-#
-# Dependabot cannot ignore a dependency in one file only and may propose
-# pytest-homeassistant from the latest release here too. The explicit
-# homeassistant pin (which Dependabot ignores) then makes that install fail in CI
-# instead of silently testing a newer release. Bump both by hand, together, when
-# the minimum supported release changes.
-pytest-homeassistant==2026.12.2
+# Dependabot skips this file. When the minimum in hacs.json changes, update
+# both pins together and keep requirements-mqtt-test.txt in sync.
+pytest-homeassistant==2026.11.3
 homeassistant==2026.11.3
-pytest-cov>=7.1.0,<8
-
-# Linting
-ruff>=0.17.7
+-r requirements-test-tools.txt
