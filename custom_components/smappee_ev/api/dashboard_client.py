@@ -461,6 +461,26 @@ class SmappeeDashboardClient:
         )
         return data if isinstance(data, dict) else None
 
+    async def async_set_load_management(
+        self,
+        service_location_id: int | str,
+        device_id: str,
+        payload: DashboardObject,
+    ) -> DashboardObject | None:
+        """PUT the full load-management model, as the Smappee app does (#287).
+
+        The app sends the complete LoadManagementModel back; callers must
+        read-modify-write so unknown fields and other schedules survive.
+        """
+        data = await self._request(
+            "PUT",
+            f"v10/servicelocation/{service_location_id}/homecontrol/smart/devices/{device_id}/loadmanagement",
+            json=payload,
+            expected=(200, 204),
+            return_json=True,
+        )
+        return data if isinstance(data, dict) else None
+
     async def async_get_recent_sessions(self, serial: str) -> list[RecentSession]:
         now_ms = int(time.time() * 1000)
         from_ms = now_ms - (7 * 24 * 60 * 60 * 1000)
