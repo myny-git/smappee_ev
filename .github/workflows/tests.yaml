@@ -37,6 +37,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             ${{ matrix.requirements }}
+            requirements-test-tools.txt
 
       - name: Create virtual environment
         run: |
