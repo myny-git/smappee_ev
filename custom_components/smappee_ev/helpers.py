@@ -166,8 +166,8 @@ def make_site_device_info(
     """Return Home Assistant device_info for a site/service location."""
     name = site_device_name(site_sid, site_name)
     model = site_device_model(gateway_type)
-    # Keyword construction works for both the TypedDict (HA < 2026.11) and the
-    # dataclass; optional fields are passed only when known, never assigned later.
+    # DeviceInfo is a dataclass: optional fields are passed only when known,
+    # never assigned later.
     if gateway_serial:
         return DeviceInfo(
             identifiers={site_device_identifier(site_sid)},

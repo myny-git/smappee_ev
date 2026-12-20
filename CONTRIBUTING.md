@@ -16,9 +16,9 @@ Please note that this project is released with a [Contributor Code of Conduct][c
 The shipped integration keeps Python 3.13-compatible syntax. CI checks that
 separately from the tests. The tests and mypy run twice: against the minimum
 supported Home Assistant release, pinned in `requirements-test.txt`, and against
-the latest release, pinned through Home Assistant's own `pytest-homeassistant`
-package in `requirements-test-latest.txt`. Tests import the shared helpers from
-`tests/ha_common.py`, which works with both test packages.
+the latest release, pinned in `requirements-test-latest.txt`. Both use Home
+Assistant's own `pytest-homeassistant` package. Tests import the shared helpers
+from `tests/ha_common.py`.
 
 ## Setup
 

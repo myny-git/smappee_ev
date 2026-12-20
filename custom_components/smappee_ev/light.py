@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, override
 
 from aiohttp import ClientError
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -101,8 +101,8 @@ class SmappeeLedLight(SmappeeLedEntity, LightEntity):
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = int(round((int(kwargs[ATTR_BRIGHTNESS]) / 255) * 100))
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = int(round((int(kwargs[LightServiceArgument.BRIGHTNESS]) / 255) * 100))
         else:
             current = self._station_brightness()
             brightness = (

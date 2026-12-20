@@ -5,7 +5,7 @@
 
 ## About
 
-This integration requires Home Assistant 2026.10 or newer. From the January
+This integration requires Home Assistant 2026.11 or newer. From the January
 release (2027.1.0), it requires Home Assistant 2026.12 or newer.
 
 This Home Assistant integration provides extended local control and monitoring for Smappee EV chargers, including charging modes, current limits, availability control, LED brightness, and status feedback. It is intended for users who want to integrate their Smappee EV charger more deeply into Home Assistant, EVCC, or other energy management setups. Depending on your device and configuration, energy-related data may also be available.
@@ -290,7 +290,7 @@ status entity IDs and custom names are migrated in place when upgrading.
 
 [![Add to my Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=myny-git&repository=smappee_ev&category=integration)
 
-### Home Assistant 2026.11 and newer: Marketplace
+### Marketplace
 
 1. Open **Settings -> Marketplace** and accept the community-content notice if prompted.
 2. Search for **Smappee EV**, open it, and select **Install**.
@@ -308,13 +308,6 @@ notice if prompted so installations and updates can continue.
 
 The installation button above also works with Marketplace. See the official
 [Marketplace migration guide](https://hacs.netlify.app/docs/marketplace/) for details.
-
-### Home Assistant 2026.10: HACS
-
-1. In Home Assistant, go to **HACS** → **Integrations**.
-2. Search for `Smappee EV`.
-3. Click the **download** button in the right bottom side
-4. Restart Home Assistant.
 
 ### Manual Installation
 
