@@ -7,6 +7,7 @@ import logging
 from time import time as _now
 from typing import Any, cast
 
+from ..const import LED_BRIGHTNESS_PROPERTY
 from ..helpers import (
     charging_session_paused,
     percentage_to_current,
@@ -448,11 +449,7 @@ class MqttMixin(CoordinatorMixin):
 
         new_bri = None
         for item in vals:
-            if (
-                isinstance(item, dict)
-                and item.get("propertySpecName")
-                == "etc.smart.device.type.car.charger.led.config.brightness"
-            ):
+            if isinstance(item, dict) and item.get("propertySpecName") == LED_BRIGHTNESS_PROPERTY:
                 new_bri = self._as_int(item.get("value"))
                 break
 

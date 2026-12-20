@@ -13,9 +13,18 @@ from homeassistant.core import HomeAssistant
 
 from .api.discovery import MqttChannelSpec
 from .api.mqtt_gateway import SmappeeMqtt, redact_mqtt_topic
-from .const import MQTT_HEARTBEAT_TOPIC_SUFFIX, MQTT_RESYNC_MAX_PASSES, MQTT_RESYNC_MIN_INTERVAL
+from .const import (
+    LED_BRIGHTNESS_PROPERTY,
+    MQTT_HEARTBEAT_TOPIC_SUFFIX,
+    MQTT_RESYNC_MAX_PASSES,
+    MQTT_RESYNC_MIN_INTERVAL,
+)
 from .coordinator import SmappeeSiteCoordinator, SmappeeStationCoordinator
-from .models.mqtt_diagnostics import MqttRouteDiagnosticTarget, MqttRoutingDiagnostics
+from .models.mqtt_diagnostics import (
+    LedUpdateDiagnostic,
+    MqttRouteDiagnosticTarget,
+    MqttRoutingDiagnostics,
+)
 from .models.runtime_data import MqttRuntimeValue, SmappeeStationRuntime
 from .models.state import MqttPayload
 from .mqtt_specs import group_mqtt_specs_by_credentials
@@ -60,6 +69,36 @@ class MqttFreshnessState:
         """Record only heartbeats; a routed target records its own telemetry clocks."""
         if topic.endswith(MQTT_HEARTBEAT_TOPIC_SUFFIX):
             self.last_heartbeat_rx = now if now is not None else datetime.now(UTC)
+
+
+def _led_update_info(payload: MqttPayload, now: float) -> LedUpdateDiagnostic:
+    """Record the last LED update without retaining identifiers or the raw payload."""
+    props = payload.get("configurationPropertyValues")
+    count = len(props) if isinstance(props, list) else None
+    found = False
+    brightness = None
+    if isinstance(props, list):
+        for prop in props:
+            if (
+                not isinstance(prop, dict)
+                or prop.get("propertySpecName") != LED_BRIGHTNESS_PROPERTY
+            ):
+                continue
+            found = True
+            value = prop.get("value")
+            if isinstance(value, str) and len(value) <= 3 and value.isdecimal():
+                value = int(value)
+            if type(value) is int and 0 <= value <= 100:
+                brightness = value
+            break
+    return LedUpdateDiagnostic(
+        received_at=now,
+        device_uuid_present=bool(payload.get("deviceUUID")),
+        device_id_present=bool(payload.get("deviceId")),
+        configuration_property_count=count,
+        brightness_property_present=found,
+        brightness=brightness,
+    )
 
 
 def _diagnostic_targets(
@@ -433,6 +472,8 @@ def setup_mqtt(  # noqa: C901 - setup keeps callback state in one closure
         routing_diagnostics.observed_routes[topic] = _diagnostic_targets(
             targets, site_coordinator, stations
         )
+        if "/etc/led/acledcontroller/" in topic and topic.endswith("/devices/updated"):
+            routing_diagnostics.led_updates[topic] = _led_update_info(payload, now)
         if targets:
             routing_diagnostics.routed_messages += 1
             routing_diagnostics.target_deliveries += len(targets)

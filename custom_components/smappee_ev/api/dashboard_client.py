@@ -24,6 +24,7 @@ from ..const import (
     DOMAIN,
     HTTP_CONNECT_TIMEOUT,
     HTTP_TOTAL_TIMEOUT,
+    LED_BRIGHTNESS_PROPERTY,
 )
 from ..models.state import DashboardObject, DashboardObjectList, RecentSession
 from .errors import (
@@ -640,7 +641,7 @@ class SmappeeDashboardClient:
         return await self.async_update_configuration_property(
             service_location_id,
             device_id,
-            "etc.smart.device.type.car.charger.led.config.brightness",
+            LED_BRIGHTNESS_PROPERTY,
             {"Integer": int(brightness)},
         )
 

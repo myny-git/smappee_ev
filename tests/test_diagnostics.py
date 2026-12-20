@@ -1193,15 +1193,20 @@ async def test_diagnostics_expose_station_connectivity_evidence_without_identifi
         "serialNumber": "STATION001",
         "available": True,
         "connectionState": "OFFLINE since reboot of STATION001",
+        "phaseType": "THREE_PHASE",
+        "allowedPhaseTypes": ["SINGLE_PHASE", "THREE_PHASE"],
+        "userConfiguredChargingPhases": {"supported": False, "name": "Private phase label"},
         "modules": [
             {
                 "smartDevice": {
                     "id": "connector-device-1",
                     "carCharger": {
                         "connectionStatus": "DISCONNECTED",
+                        "phases": 3,
                         "status": {"current": "ERROR", "stoppedByCloud": False},
                         "chargingStateUpdateChannel": {
-                            "name": "servicelocation/test-uuid/etc/carcharger/state"
+                            "password": "short-secret",
+                            "name": "servicelocation/test-uuid/etc/carcharger/state",
                         },
                     },
                 }
@@ -1221,6 +1226,16 @@ async def test_diagnostics_expose_station_connectivity_evidence_without_identifi
     assert connectivity["heartbeat_age_s"] == pytest.approx(30, abs=5)
     assert connectivity["charger_telemetry_age_s"] == pytest.approx(2400, abs=5)
     assert connectivity["rest_poll_interval_s"] == 300
+    assert connectivity["dashboard_refresh_interval_s"] == 1800
+    assert connectivity["dashboard_refresh_after_write_delay_s"] == 120
+    assert station_out["phase_settings"] == {
+        "phaseType": "THREE_PHASE",
+        "allowedPhaseTypes": ["SINGLE_PHASE", "THREE_PHASE"],
+        "userConfiguredChargingPhases": {"supported": False},
+        "modules[0].smartDevice.carCharger.phases": 3,
+    }
+    assert "short-secret" not in json.dumps(station_out)
+    assert "Private phase label" not in json.dumps(station_out)
 
     details = station_out["dashboard_details"]
     status_fields = details["status_fields"]

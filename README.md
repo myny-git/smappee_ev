@@ -133,6 +133,28 @@ If `available` is false, wait for Dashboard discovery to complete and download
 the report again. A count of zero in `unmapped_measurements` with `available`
 true means that discovery recognised all listed measurement types.
 
+### Smart device, phase and LED diagnostics
+
+When you download diagnostics in normal mode, the integration requests the
+smart device list once per distinct site, control or measurement location.
+This includes the parent gateway when the chargers have separate locations.
+The inventory adds no periodic polling and skips these requests in MQTT-only mode.
+
+- `data.sites_detail[].smart_devices` lists device categories, recognised
+  property and action names, parameter names and output counts when supplied by
+  the Dashboard. It omits device names, identifier values and raw property values.
+  A location with `available: false` has no usable response. An available
+  location with `count: 0` returned an empty list.
+- `data.stations[].phase_settings` shows recognised phase types, configured
+  charging phases and module phase information from the cached station details.
+  These fields describe the configuration. They do not enable phase switching.
+- For LED troubleshooting, compare the station's `led_brightness` and
+  `connectivity.dashboard_refresh_age_s` with `last_led_update` and `target_count`
+  in the observed MQTT routes. The report includes the last receipt time, the
+  presence of device identifiers and the brightness percentage when recognised.
+  The normal Dashboard refresh interval is 30 minutes. A Dashboard write from
+  Home Assistant can trigger an additional refresh after two minutes.
+
 ### Home battery measurements
 
 Smappee measurements configured as `STORAGE` automatically add battery sensors to
