@@ -11,7 +11,14 @@ from typing import Any, Final, Literal, NamedTuple
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 
-from .const import CONFIGURATION_URL, DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT, DOMAIN, MANUFACTURER
+from .const import (
+    CONFIGURATION_URL,
+    DEFAULT_MAX_CURRENT,
+    DEFAULT_MIN_CURRENT,
+    DOMAIN,
+    LED_BRIGHTNESS_PROPERTY,
+    MANUFACTURER,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -20,6 +27,24 @@ TOTAL_RESET_RATIO: Final = 0.9
 # Separate measurements, over at least this period, that must report such a drop.
 TOTAL_RESET_CONFIRMATIONS: Final = 3
 TOTAL_RESET_MIN_DURATION: Final = timedelta(minutes=5)
+
+
+def led_update_brightness(properties: object) -> tuple[bool, int | None]:
+    """Return property presence and a valid brightness for both MQTT and diagnostics."""
+    if isinstance(properties, list):
+        for prop in properties:
+            if (
+                not isinstance(prop, dict)
+                or prop.get("propertySpecName") != LED_BRIGHTNESS_PROPERTY
+            ):
+                continue
+            value = prop.get("value")
+            if isinstance(value, str) and len(value) <= 3 and value.isdecimal():
+                value = int(value)
+            if type(value) is int and 0 <= value <= 100:
+                return True, value
+            return True, None
+    return False, None
 
 
 def charging_session_phase(

@@ -36,6 +36,7 @@ from .topology import (
     assign_connectors,
     device_connector_uuid,
     device_station_serial,
+    enrich_led_uuids,
     fallback_assign,
     fallback_highlevel_connector_mapping,
     make_station_clients_with_mapping_fallback,
@@ -217,7 +218,9 @@ def _merge_station_metadata(
     for connector_key, connector in fallback.connectors.items():
         preferred.connectors.setdefault(connector_key, connector)
     for led_key, led in fallback.led_devices.items():
-        preferred.led_devices.setdefault(led_key, led)
+        current_led = preferred.led_devices.setdefault(led_key, led)
+        if not current_led.led_device_uuid:
+            current_led.led_device_uuid = led.led_device_uuid
 
 
 def _deduplicate_stations(
@@ -394,6 +397,7 @@ async def _prepare_control_stations(
         control_function_type=topology.control_function_type,
         station_metadata=station_serial_to_connectors,
     )
+    enrich_led_uuids(stations, devices)
 
     if has_connector_mapping:
         assign_connectors(

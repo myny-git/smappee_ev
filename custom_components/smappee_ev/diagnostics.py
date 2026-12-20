@@ -22,7 +22,13 @@ from .api.dashboard_client import DashboardRequestStats
 from .api.discovery import measurement_role
 from .const import DASHBOARD_REFRESH_AFTER_WRITE_DELAY, DASHBOARD_REFRESH_INTERVAL
 from .coordinators.power import mqtt_channel_topic
-from .device_diagnostics import async_device_inventory, phase_settings, site_devices
+from .device_diagnostics import (
+    async_device_inventory,
+    module_inventory,
+    phase_field_status,
+    phase_settings,
+    site_devices,
+)
 from .models.mqtt_diagnostics import (
     LedUpdateDiagnostic,
     MqttRouteDiagnosticTarget,
@@ -81,7 +87,7 @@ def _obfuscate(value: object, *, keep: int = 4) -> str | None:
 
 
 _SERVICE_LOCATION_TOPIC_RE = re.compile(r"(?<=servicelocation/)[^/]+")
-_DEVICE_TOPIC_RE = re.compile(r"(?<=devices/)[^/]+")
+_DEVICE_TOPIC_RE = re.compile(r"(?<=devices/)(?!updated$)[^/]+")
 
 
 def _topic_alias(prefix: str, value: str) -> str:
@@ -566,16 +572,21 @@ def _routing_topics_info(
     ]
 
 
+def _station_aliases(stations: dict[str, SmappeeStationRuntime]) -> dict[str, str]:
+    """Use the same anonymous station references in MQTT and hardware diagnostics."""
+    return {
+        station_key: f"station_{index}"
+        for index, station_key in enumerate(sorted(stations, key=_sort_as_text), start=1)
+    }
+
+
 def _mqtt_routing_info(
     states: list[MqttRoutingDiagnostics],
     site: object,
 ) -> dict[str, Any]:
     """Return route snapshots and counters for every setup attempted for one site."""
     stations = getattr(site, "stations", {}) or {}
-    station_aliases = {
-        station_key: f"station_{index}"
-        for index, station_key in enumerate(sorted(stations, key=_sort_as_text), start=1)
-    }
+    station_aliases = _station_aliases(stations)
     current_station_ids = {
         station_key: id(bucket.station_coordinator)
         for station_key, bucket in stations.items()
@@ -1209,6 +1220,7 @@ async def async_get_config_entry_diagnostics(
             }
         )
         # per-station and connectors inside same site loop
+        station_aliases = _station_aliases(stations)
         for st_uuid, bucket in (stations or {}).items():
             coord = bucket.station_coordinator
             st_client = bucket.station_client
@@ -1218,9 +1230,11 @@ async def async_get_config_entry_diagnostics(
             # Coordinator data is None until the first refresh, whatever its type says.
             data: IntegrationData | None = coord.data if coord else None
             st = data.station if data else None
+            details = st.dashboard_charging_station_details if st else None
             stations_out.append(
                 {
                     "site_alias": site_alias,
+                    "station_alias": station_aliases[st_uuid],
                     "service_location_id": _obfuscate(site_id),
                     "station_uuid": _obfuscate(st_uuid),
                     "station_handle": _handle_info(st_client),
@@ -1237,13 +1251,16 @@ async def async_get_config_entry_diagnostics(
                     "mqtt_connected": st.mqtt_connected if st else None,
                     "last_mqtt_rx": st.last_mqtt_rx if st else None,
                     "connectivity": _station_connectivity_info(coord, st, now),
-                    "phase_settings": phase_settings(
-                        st.dashboard_charging_station_details if st else None
-                    ),
-                    "dashboard_details": _payload_schema_info(
-                        st.dashboard_charging_station_details if st else None,
-                        sensitive_values,
-                    ),
+                    "phase_settings": phase_settings(details),
+                    "phase_fields_omitted": phase_field_status(details),
+                    "modules": module_inventory(details),
+                    "led_routing": {
+                        "registered_led_count": len(bucket.led_devices),
+                        "led_uuid_count": sum(
+                            bool(led.led_device_uuid) for led in bucket.led_devices.values()
+                        ),
+                    },
+                    "dashboard_details": _payload_schema_info(details, sensitive_values),
                     "connector_client_count": len(connector_clients),
                     "connector_state_count": len((data.connectors or {}) if data else {}),
                     "power_mapping": _power_mapping_info(coord),

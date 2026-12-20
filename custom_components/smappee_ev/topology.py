@@ -207,6 +207,32 @@ def _make_led_runtimes(led_devices: dict[str, Any]) -> dict[str, SmappeeLedRunti
     return runtimes
 
 
+def enrich_led_uuids(
+    stations: dict[str, SmappeeStationRuntime], devices: DashboardObjectList
+) -> None:
+    """Join station LED modules to the smart-device list of this control location.
+
+    Station details can omit the UUID used by devices/updated. Never guess by
+    position, device name or station count.
+    """
+    uuids: dict[str, set[str]] = {}
+    for device in devices:
+        kind = device.get("type")
+        category = kind.get("category") if isinstance(kind, dict) else kind
+        if str(category).upper() != "LED":
+            continue
+        led_id = safe_str(device.get("id")) or safe_str(device.get("smartDeviceId"))
+        uuid = safe_str(device.get("uuid")) or safe_str(device.get("smartDeviceUuid"))
+        if led_id and uuid:
+            uuids.setdefault(led_id, set()).add(uuid)
+
+    for station in stations.values():
+        for key, led in station.led_devices.items():
+            matches = uuids.get(led.led_device_id or key)
+            if not led.led_device_uuid and matches and len(matches) == 1:
+                led.led_device_uuid = next(iter(matches))
+
+
 def _add_connector_runtime(
     station: SmappeeStationRuntime,
     *,

@@ -437,6 +437,43 @@ def test_led_devices_updated_routes_by_payload_device_uuid():
     ) == [second]
 
 
+def test_led_routing_keeps_station_and_connector_topics_isolated():
+    """A connector UUID in an LED packet must never redirect a brightness change."""
+    first = make_station_runtime(
+        serial="station-a",
+        connectors={"car-a": make_connector_runtime(connector_uuid="car-a")},
+    )
+    second = make_station_runtime(
+        serial="station-b",
+        led_devices={"id-b": make_led_runtime(led_key="id-b", led_device_uuid="led-b")},
+    )
+    stations = {
+        "first": first,
+        "second": second,
+        "unavailable": make_station_runtime(coordinator=None),
+    }
+
+    def targets(suffix, device):
+        return _dynamic_mqtt_targets(
+            f"servicelocation/site/etc/{suffix}",
+            {"deviceUUID": device},
+            None,
+            stations,
+            legacy_power=False,
+        )
+
+    assert targets("led/acledcontroller/v1/devices/updated", "car-a") == []
+    assert targets("led/acledcontroller/v1/devices/led-b/properties", "car-a") == [
+        second.station_coordinator
+    ]
+    assert targets("chargingstation/acchargingstation/v1/station-b/properties", None) == [
+        second.station_coordinator
+    ]
+    assert targets(
+        "carcharger/acchargingcontroller/v1/devices/car-a/property/chargingstate", "led-b"
+    ) == [first.station_coordinator]
+
+
 def test_unrouted_power_does_not_refresh_any_coordinator(hass):
     """An unrelated power topic must not mask stale data on this site."""
     station_coordinator = MagicMock()

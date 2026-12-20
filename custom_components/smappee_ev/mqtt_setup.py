@@ -13,13 +13,9 @@ from homeassistant.core import HomeAssistant
 
 from .api.discovery import MqttChannelSpec
 from .api.mqtt_gateway import SmappeeMqtt, redact_mqtt_topic
-from .const import (
-    LED_BRIGHTNESS_PROPERTY,
-    MQTT_HEARTBEAT_TOPIC_SUFFIX,
-    MQTT_RESYNC_MAX_PASSES,
-    MQTT_RESYNC_MIN_INTERVAL,
-)
+from .const import MQTT_HEARTBEAT_TOPIC_SUFFIX, MQTT_RESYNC_MAX_PASSES, MQTT_RESYNC_MIN_INTERVAL
 from .coordinator import SmappeeSiteCoordinator, SmappeeStationCoordinator
+from .helpers import led_update_brightness
 from .models.mqtt_diagnostics import (
     LedUpdateDiagnostic,
     MqttRouteDiagnosticTarget,
@@ -75,22 +71,7 @@ def _led_update_info(payload: MqttPayload, now: float) -> LedUpdateDiagnostic:
     """Record the last LED update without retaining identifiers or the raw payload."""
     props = payload.get("configurationPropertyValues")
     count = len(props) if isinstance(props, list) else None
-    found = False
-    brightness = None
-    if isinstance(props, list):
-        for prop in props:
-            if (
-                not isinstance(prop, dict)
-                or prop.get("propertySpecName") != LED_BRIGHTNESS_PROPERTY
-            ):
-                continue
-            found = True
-            value = prop.get("value")
-            if isinstance(value, str) and len(value) <= 3 and value.isdecimal():
-                value = int(value)
-            if type(value) is int and 0 <= value <= 100:
-                brightness = value
-            break
+    found, brightness = led_update_brightness(props)
     return LedUpdateDiagnostic(
         received_at=now,
         device_uuid_present=bool(payload.get("deviceUUID")),
@@ -221,6 +202,29 @@ def _topic_station_serial(topic: str) -> str | None:
     return value or None
 
 
+def _led_update_targets(
+    payload: MqttPayload, stations: dict[str, SmappeeStationRuntime]
+) -> list[MqttRouteTarget]:
+    """Deliver a controller update to exactly one known station or leave it unrouted."""
+    identifier = payload.get("deviceUUID") or payload.get("deviceId")
+    if isinstance(identifier, bool) or not isinstance(identifier, str | int):
+        return []
+    value = str(identifier).strip()
+    if not value:
+        return []
+    owners = [
+        station.station_coordinator
+        for station in stations.values()
+        if any(
+            value in {key, led.led_device_id, led.led_device_uuid}
+            for key, led in station.led_devices.items()
+        )
+    ]
+    if len(owners) != 1 or owners[0] is None:
+        return []
+    return [owners[0]]
+
+
 def _dynamic_mqtt_targets(
     topic: str,
     payload: MqttPayload,
@@ -230,6 +234,8 @@ def _dynamic_mqtt_targets(
     legacy_power: bool,
 ) -> list[MqttRouteTarget]:
     """Resolve wildcard device topics to only their owning coordinator."""
+    if "/etc/led/acledcontroller/" in topic and topic.endswith("/devices/updated"):
+        return _led_update_targets(payload, stations)
     if topic.endswith("/power") and legacy_power:
         targets: list[MqttRouteTarget] = []
         if site_coordinator is not None:

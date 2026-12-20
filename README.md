@@ -100,7 +100,7 @@ number platform setup, preserving entity IDs and user customizations. If duplica
 entries already exist, they are retained and a warning is logged; they are not
 automatically deleted.
 
-### Charging schedules
+### Charging schedules (2026.12.2-beta.3)
 
 Each connector has four read-only schedule entities. Manage schedules in the
 Smappee app.
@@ -183,6 +183,28 @@ The inventory adds no periodic polling and skips these requests in MQTT-only mod
   presence of device identifiers and the brightness percentage when recognised.
   The normal Dashboard refresh interval is 30 minutes. A Dashboard write from
   Home Assistant can trigger an additional refresh after two minutes.
+
+### LED updates and station modules (2026.12.2-beta.3)
+
+At setup, the integration matches each station's LED device ID to the UUID in
+the Dashboard smart device list for its control location. An MQTT brightness
+update can then reach the correct station immediately, including a change to
+0%. If the device is unknown or matches multiple stations, the integration
+waits for the regular Dashboard refresh. No extra polling is required.
+
+To check a change made in the Smappee app, download diagnostics after changing
+one station at a time. Within the same site, match `data.stations[].station_alias`
+to the observed MQTT route for `devices/updated`. A successful delivery should
+have `target_count` equal to 1. The station's `led_routing` shows how many
+LEDs were registered and how many have a UUID.
+
+Each station's `modules.items` preserves the original zero-based array indices.
+Expand `childModules` to see nested hardware. Where available, the report shows
+the module type, active state, position, firmware versions, smart device
+capabilities and which identifier fields were present. It omits identifier
+values and custom labels. `phase_fields_omitted` distinguishes null values
+from unrecognised values. This inventory does not add Output Module controls
+or manual phase switching.
 
 ### Home battery measurements
 

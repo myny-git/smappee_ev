@@ -15,6 +15,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from custom_components.smappee_ev.api.discovery import SmappeeLocationTopology
+from custom_components.smappee_ev.const import LED_BRIGHTNESS_PROPERTY
+from custom_components.smappee_ev.coordinator import SmappeeStationCoordinator
+from custom_components.smappee_ev.models.state import IntegrationData, StationState
+from custom_components.smappee_ev.mqtt_setup import (
+    _led_update_targets,
+    mqtt_routing_diagnostics,
+    setup_mqtt,
+)
 from custom_components.smappee_ev.runtime_assembly import (
     _deduplicate_stations,
     _prepare_control_stations,
@@ -22,6 +30,7 @@ from custom_components.smappee_ev.runtime_assembly import (
 )
 from custom_components.smappee_ev.topology import (
     device_connector_uuid,
+    enrich_led_uuids,
     fallback_assign,
     fallback_highlevel_connector_mapping,
 )
@@ -175,7 +184,9 @@ def test_duplicate_station_fills_missing_metadata_without_overwriting_known_valu
             "c2": make_connector_runtime(connector_key="c2", connector_position=2),
         },
         led_devices={
-            "led-1": make_led_runtime(led_key="led-1", led_device_name="Other"),
+            "led-1": make_led_runtime(
+                led_key="led-1", led_device_name="Other", led_device_uuid="found-uuid"
+            ),
             "led-2": make_led_runtime(led_key="led-2"),
         },
     )
@@ -195,7 +206,81 @@ def test_duplicate_station_fills_missing_metadata_without_overwriting_known_valu
     assert station.connectors["c1"] is kept_connector
     assert _positions(station) == {"c1": 1, "c2": 2}
     assert station.led_devices["led-1"] is kept_led
+    assert kept_led.led_device_uuid == "found-uuid"
     assert set(station.led_devices) == {"led-1", "led-2"}
+
+
+@pytest.mark.asyncio
+async def test_led_uuid_join_routes_brightness_to_only_the_owning_station(hass):
+    """#366: station details supply IDs while MQTT sends only the LED UUID."""
+    stations = {}
+    for sid in (200, 300):
+        serial = f"ST-{sid}"
+        led = {"id": sid, "type": {"category": "LED"}}
+        dashboard = _dashboard(
+            {sid: [_station_device(serial, f"station-{sid}"), {**led, "uuid": f"led-{sid}"}]},
+            {serial: {"modules": [{}, {}, {}, {"smartDevice": led}]}},
+        )
+        found, _ = await _prepare_control_stations(_topology(sid), dashboard, {})
+        station = found[f"station-{sid}"]
+        assert station.led_devices[str(sid)].led_device_uuid == f"led-{sid}"
+        coord = SmappeeStationCoordinator(hass, station.station_client, {}, 60)
+        coord.data = IntegrationData(station=StationState(led_brightness=70), connectors={})
+        station.station_coordinator = coord
+        stations.update(found)
+    with patch("custom_components.smappee_ev.mqtt_setup.SmappeeMqtt") as cls:
+        mqtt = setup_mqtt(
+            hass, "site-uuid", "station", 1, stations, "client", 60, start_clients=False
+        )
+        receive = cls.call_args.kwargs["on_properties"]
+        for sid, value, expected in (
+            (200, 0, [0, 70]),
+            (300, "50", [0, 50]),
+            (200, 80, [80, 50]),
+            (300, 101, [80, 50]),
+        ):
+            topic = f"servicelocation/control-{sid}/etc/led/acledcontroller/v1/devices/updated"
+            receive(
+                topic,
+                {
+                    "deviceUUID": f"led-{sid}",
+                    "configurationPropertyValues": [
+                        {"propertySpecName": LED_BRIGHTNESS_PROPERTY, "value": value}
+                    ],
+                },
+            )
+            assert [
+                s.station_coordinator.data.station.led_brightness for s in stations.values()
+            ] == expected
+    (routes,) = mqtt_routing_diagnostics(mqtt)
+    assert routes.routed_messages == routes.target_deliveries == 4
+    assert routes.unrouted_messages == routes.delivery_failures == 0
+
+
+def test_led_enrichment_uses_only_unambiguous_led_ids():
+    leds = {key: make_led_runtime(led_key=key) for key in ("1", "2", "3", "4")}
+    leds["3"].led_device_uuid = "known"
+    stations = {"station": make_station_runtime(led_devices=leds)}
+    enrich_led_uuids(
+        stations,
+        [
+            {"type": "LED", "id": 1, "uuid": "a"},
+            {"type": "LED", "id": 1, "uuid": "b"},
+            {"type": "CARCHARGER", "id": 2, "uuid": "connector"},
+            {"type": "LED", "id": 2},
+            {"type": "LED", "id": 3, "uuid": "different"},
+            {"type": "LED", "smartDeviceId": 4, "smartDeviceUuid": "extra"},
+        ],
+    )
+    assert [led.led_device_uuid for led in leds.values()] == [None, None, "known", "extra"]
+    assert _led_update_targets({"deviceId": 4}, stations) == [
+        stations["station"].station_coordinator
+    ]
+    stations["second"] = make_station_runtime(
+        led_devices={"5": make_led_runtime(led_key="5", led_device_uuid="extra")}
+    )
+    for value in (True, {}, " ", None, "extra", "unknown", "connector"):
+        assert _led_update_targets({"deviceUUID": value}, stations) == []
 
 
 @pytest.mark.parametrize("direct_first", [True, False])

@@ -26,11 +26,22 @@ _PROPERTY = re.compile(
     r"(?:output|relay|channel|switch|power|onOff|state|status|brightness|enabled|available|reachable|online|duration|value|pulse|index)(?:State|Status|Number|Index|Mode|Value|Duration|[0-9]{1,2})?"
 )
 _PHASE = re.compile(
-    r"(?:AUTO(?:MATIC)?|DEFAULT|UNKNOWN|NONE|STAR|DELTA|[ABC]|L[123](?:_?L[123]){0,2}"
+    r"(?:AUTO(?:MATIC)?|DEFAULT|UNKNOWN|NONE|STAR|DELTA|[ABC]|L[123](?:[,_ ]?L[123]){0,2}"
     r"|(?:SINGLE|ONE|TWO|THREE|MONO|TRI|[123])(?:[_-]?(?:P|PHASES?))?"
     r"(?:[X_](?:230|400)V?)?(?:[+_]N|_WITH_NEUTRAL|_WITHOUT_NEUTRAL)?"
-    r"|PHASE_?[123])"
+    r"|PHASE_?[123ABC]|3N_?400V?)"
 )
+_MODULE_TYPE = re.compile(
+    r"[A-Z][A-Z_]{0,62}|(?i:(?:AC|DC)?(?:LED|CHARGING|POWER|OUTPUT|INPUT|RELAY|METER)"
+    r"(?:Module|Controller|Board|Box)?[0-9]{0,2})",
+    re.ASCII,
+)
+_POSITION = re.compile(
+    r"(?:[A-Z]|L[123]|[A-Z]?[0-9]{1,2}(?:[.-][0-9]{1,2})?|"
+    r"(?:left|right|top|bottom|front|back|LED|connector|output|input|module)(?:[ _-]?[0-9]{1,2})?)",
+    re.IGNORECASE | re.ASCII,
+)
+_VERSION = re.compile(r"[vV]?[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}(?:[-+][0-9]{1,6})?")
 
 
 def _rows(value: object) -> list[dict[str, Any]]:
@@ -56,14 +67,14 @@ def _phase_value(value: object) -> object:
     return None
 
 
-def phase_settings(details: object) -> dict[str, Any]:
-    """Report charging settings as returned, without inferring write support."""
+def _phase_fields(details: object) -> dict[str, Any]:
+    """Collect raw phase fields internally, preserving original module indices."""
     if not isinstance(details, dict):
         return {}
     result = {
-        key: filtered
+        key: details[key]
         for key in ("phaseType", "allowedPhaseTypes", "userConfiguredChargingPhases")
-        if (filtered := _phase_value(details.get(key))) is not None
+        if key in details
     }
     modules = details.get("modules")
     for index, module in enumerate(modules if isinstance(modules, list) else []):
@@ -71,12 +82,27 @@ def phase_settings(details: object) -> dict[str, Any]:
             continue
         device = module.get("smartDevice")
         charger = device.get("carCharger") if isinstance(device, dict) else None
-        if (
-            isinstance(charger, dict)
-            and (phases := _phase_value(charger.get("phases"))) is not None
-        ):
-            result[f"modules[{index}].smartDevice.carCharger.phases"] = phases
+        if isinstance(charger, dict) and "phases" in charger:
+            result[f"modules[{index}].smartDevice.carCharger.phases"] = charger["phases"]
     return result
+
+
+def phase_settings(details: object) -> dict[str, Any]:
+    """Report charging settings as returned, without inferring write support."""
+    return {
+        key: filtered
+        for key, value in _phase_fields(details).items()
+        if (filtered := _phase_value(value)) is not None
+    }
+
+
+def phase_field_status(details: object) -> dict[str, str]:
+    """Distinguish null fields and unrecognised values from missing settings."""
+    return {
+        key: "null" if value is None else "filtered"
+        for key, value in _phase_fields(details).items()
+        if _phase_value(value) is None
+    }
 
 
 def _code(item: dict[str, Any], *, action: bool = False) -> str | None:
@@ -137,6 +163,64 @@ def _device_summary(device: dict[str, Any]) -> dict[str, Any]:
             summary["output_count"] = count
             break
     return summary
+
+
+def module_inventory(details: object) -> dict[str, Any]:
+    """Describe station hardware without exporting serial numbers or custom labels."""
+    modules = details.get("modules") if isinstance(details, dict) else None
+    if not isinstance(modules, list):
+        return {"available": False}
+    return {"available": True, **_module_list(modules, depth=0)}
+
+
+def _module_list(modules: list[Any], *, depth: int) -> dict[str, Any]:
+    """Keep array indices so entries can be compared with Dashboard field paths."""
+    items = []
+    for index, module in enumerate(modules):
+        if not isinstance(module, dict):
+            continue
+        item: dict[str, Any] = {
+            "index": index,
+            "identifier_fields_present": [
+                key for key in ("id", "uuid", "serialNumber") if module.get(key) is not None
+            ],
+        }
+        for key in ("active", "supportsDynamicInstallation"):
+            if isinstance(module.get(key), bool):
+                item[key] = module[key]
+        for key in ("position", "midBusAddress"):
+            value = module.get(key)
+            if type(value) is int and 0 <= value <= 255:
+                item[key] = value
+        for key, pattern in (
+            ("type", _MODULE_TYPE),
+            ("positionLabel", _POSITION),
+            ("firmwareVersion", _VERSION),
+        ):
+            value = module.get(key)
+            if isinstance(value, str) and pattern.fullmatch(value):
+                item[key] = value
+            elif value is not None:
+                item[f"{key}_filtered"] = True
+        firmware = module.get("firmware")
+        if isinstance(firmware, dict):
+            item["firmware"] = {
+                key: value
+                for key in ("current", "target")
+                if isinstance(value := firmware.get(key), str) and _VERSION.fullmatch(value)
+            }
+        device = module.get("smartDevice")
+        if isinstance(device, dict):
+            item["smartDevice"] = _device_summary(device)
+        children = module.get("childModules")
+        if isinstance(children, list):
+            item["childModules"] = (
+                _module_list(children, depth=depth + 1)
+                if depth < 4
+                else {"count": len(children), "truncated": bool(children)}
+            )
+        items.append(item)
+    return {"count": len(modules), "items": items}
 
 
 def _locations(site: SmappeeSiteRuntime) -> list[int]:

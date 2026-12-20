@@ -1228,6 +1228,13 @@ async def test_diagnostics_expose_station_connectivity_evidence_without_identifi
     assert connectivity["rest_poll_interval_s"] == 300
     assert connectivity["dashboard_refresh_interval_s"] == 1800
     assert connectivity["dashboard_refresh_after_write_delay_s"] == 120
+    assert station_out["station_alias"] == "station_1"
+    assert station_out["modules"]["items"][0]["smartDevice"]["identifier_fields_present"] == ["id"]
+    assert station_out["led_routing"]["registered_led_count"] == len(bucket.led_devices)
+    assert station_out["led_routing"]["led_uuid_count"] == sum(
+        bool(led.led_device_uuid) for led in bucket.led_devices.values()
+    )
+    assert station_out["phase_fields_omitted"] == {}
     assert station_out["phase_settings"] == {
         "phaseType": "THREE_PHASE",
         "allowedPhaseTypes": ["SINGLE_PHASE", "THREE_PHASE"],

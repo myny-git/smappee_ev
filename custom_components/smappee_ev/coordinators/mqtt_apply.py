@@ -7,9 +7,9 @@ import logging
 from time import time as _now
 from typing import Any, cast
 
-from ..const import LED_BRIGHTNESS_PROPERTY
 from ..helpers import (
     charging_session_paused,
+    led_update_brightness,
     percentage_to_current,
     resolve_connector_current_range,
 )
@@ -458,15 +458,7 @@ class MqttMixin(CoordinatorMixin):
 
     def _handle_led_updated(self, payload: dict) -> bool:
         """Parse LED controller 'devices/updated' and update station.led_brightness."""
-        vals = payload.get("configurationPropertyValues") or []
-        if not isinstance(vals, list):
-            return False
-
-        new_bri = None
-        for item in vals:
-            if isinstance(item, dict) and item.get("propertySpecName") == LED_BRIGHTNESS_PROPERTY:
-                new_bri = self._as_int(item.get("value"))
-                break
+        _, new_bri = led_update_brightness(payload.get("configurationPropertyValues"))
 
         if new_bri is None:
             return False
