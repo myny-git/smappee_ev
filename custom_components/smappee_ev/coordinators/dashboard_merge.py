@@ -16,7 +16,11 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.event import async_call_later
 
 from ..api.errors import SmappeeMaintenanceError
-from ..const import DASHBOARD_REFRESH_AFTER_WRITE_DELAY, DASHBOARD_REFRESH_INTERVAL
+from ..const import (
+    DASHBOARD_REFRESH_AFTER_WRITE_DELAY,
+    DASHBOARD_REFRESH_INTERVAL,
+    LED_BRIGHTNESS_PROPERTY,
+)
 from ..helpers import anonymize_uuid, dashboard_property_value, resolve_connector_current_range
 from ..models.state import (
     ChargingSchedule,
@@ -449,9 +453,7 @@ class DashboardMixin(CoordinatorMixin):
             station, "dashboard_led_device_id", self._as_str(smart_device.get("id"))
         )
         props = smart_device.get("configurationProperties") or []
-        value = self._dashboard_prop_int(
-            props, "etc.smart.device.type.car.charger.led.config.brightness"
-        )
+        value = self._dashboard_prop_int(props, LED_BRIGHTNESS_PROPERTY)
         changed |= self._set_if_changed(station, "led_brightness", value)
         return cast(bool, changed)
 

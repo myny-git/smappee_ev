@@ -51,6 +51,7 @@ DASHAPI_URL = "https://dashboard.smappee.net/api/v10"
 DASHBOARD_API_URL = "https://dashboard.smappee.net/api"
 DASHBOARD_REFRESH_INTERVAL: Final = timedelta(minutes=30)
 DASHBOARD_REFRESH_AFTER_WRITE_DELAY: Final = 2 * 60
+LED_BRIGHTNESS_PROPERTY: Final = "etc.smart.device.type.car.charger.led.config.brightness"
 
 # MQTT connection settings.
 MQTT_HOST = "mqtt.smappee.net"

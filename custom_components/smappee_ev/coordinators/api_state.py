@@ -13,7 +13,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from ..api.device_handle import SmappeeDeviceHandle, SmartDeviceRequests
 from ..api.errors import SmappeeError
-from ..const import DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT
+from ..const import DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT, LED_BRIGHTNESS_PROPERTY
 from ..helpers import (
     anonymize_uuid,
     charging_session_paused,
@@ -226,10 +226,7 @@ class StationApiMixin(CoordinatorMixin):
             # Other smart devices at the location must not break the station update.
             for dev in _dict_items(devices):
                 for prop in _dict_items(dev.get("configurationProperties")):
-                    if (
-                        _spec_name(prop)
-                        == "etc.smart.device.type.car.charger.led.config.brightness"
-                    ):
+                    if _spec_name(prop) == LED_BRIGHTNESS_PROPERTY:
                         val = dashboard_property_value(prop)
                         if val is not None:
                             with suppress(TypeError, ValueError):

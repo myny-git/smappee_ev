@@ -117,7 +117,7 @@ class TestMqttTransport(unittest.IsolatedAsyncioTestCase):
                 try:
                     async with Client("127.0.0.1", port=self.port, timeout=1):
                         return
-                except (MqttError, OSError):
+                except MqttError, OSError:
                     await asyncio.sleep(0.1)
 
     def _on_properties(self, topic, payload):

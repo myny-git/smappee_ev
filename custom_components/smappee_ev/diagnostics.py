@@ -20,8 +20,14 @@ from homeassistant.loader import async_get_integration
 
 from .api.dashboard_client import DashboardRequestStats
 from .api.discovery import measurement_role
+from .const import DASHBOARD_REFRESH_AFTER_WRITE_DELAY, DASHBOARD_REFRESH_INTERVAL
 from .coordinators.power import mqtt_channel_topic
-from .models.mqtt_diagnostics import MqttRouteDiagnosticTarget, MqttRoutingDiagnostics
+from .device_diagnostics import async_device_inventory, phase_settings, site_devices
+from .models.mqtt_diagnostics import (
+    LedUpdateDiagnostic,
+    MqttRouteDiagnosticTarget,
+    MqttRoutingDiagnostics,
+)
 from .models.runtime_data import (
     DashboardRecoveryDiagnostics,
     RuntimeData,
@@ -117,7 +123,7 @@ _STATUS_PATH_RE = re.compile(
 # Leaf keys that hold identifiers or free text, never status.
 _FREE_TEXT_KEY_RE = re.compile(
     r"uuid|serial|name|label|description|email|address"
-    r"|rfid|card|badge|plate|vin|phone|user|owner|token",
+    r"|rfid|card|badge|plate|vin|phone|user|owner|token|password|secret|credential|api_?key",
     re.I,
 )
 _MAX_STATUS_TEXT = 64
@@ -277,6 +283,8 @@ def _station_connectivity_info(
         "dashboard_refresh_age_s": _age_seconds(
             getattr(coord, "_last_dashboard_refresh", None), now
         ),
+        "dashboard_refresh_interval_s": int(DASHBOARD_REFRESH_INTERVAL.total_seconds()),
+        "dashboard_refresh_after_write_delay_s": DASHBOARD_REFRESH_AFTER_WRITE_DELAY,
         "rest_poll_interval_s": poll_interval,
     }
 
@@ -531,6 +539,7 @@ def _routing_topics_info(
     station_aliases: dict[str, str],
     current_station_ids: dict[str, int],
     current_site_id: int | None,
+    led_updates: dict[str, LedUpdateDiagnostic] | None = None,
 ) -> list[dict[str, Any]]:
     """Return redacted route topics and final-runtime membership details."""
     return [
@@ -538,6 +547,11 @@ def _routing_topics_info(
             "topic": _diagnostic_topic(topic),
             "messages_received": message_counts.get(topic, 0),
             "target_count": len(targets),
+            **(
+                {"last_led_update": led_updates[topic]}
+                if led_updates and topic in led_updates
+                else {}
+            ),
             "targets": [
                 _routing_target_info(
                     target,
@@ -622,6 +636,7 @@ def _mqtt_routing_info(
                 ),
                 "observed_routes": _routing_topics_info(
                     state.observed_routes,
+                    led_updates=state.led_updates,
                     message_counts=state.messages_received_by_topic,
                     station_aliases=station_aliases,
                     current_station_ids=current_station_ids,
@@ -1088,10 +1103,11 @@ async def async_get_config_entry_diagnostics(
     """Return diagnostics for a config entry."""
 
     out: dict[str, Any] = {}
+    rt: RuntimeData | None = getattr(entry, "runtime_data", None)
+    inventory = await async_device_inventory(rt)
     # Reference point for every *_age_s field and the epoch *_rx fields.
     now = time.time()
 
-    rt: RuntimeData | None = getattr(entry, "runtime_data", None)
     out["runtime_mode"] = rt.mode.value if rt is not None else None
     recovery = getattr(rt, "recovery", None)
     if not isinstance(recovery, DashboardRecoveryDiagnostics):
@@ -1188,6 +1204,7 @@ async def async_get_config_entry_diagnostics(
                 "mqtt_connected_any": mqtt_connected_any,
                 "mqtt": _mqtt_info(mqtt_obj, sensitive_values),
                 "mqtt_routing": _mqtt_routing_info(routing_states, site),
+                "smart_devices": site_devices(site, inventory),
                 **_meter_diagnostics(site.highlevel_configs),
             }
         )
@@ -1220,6 +1237,9 @@ async def async_get_config_entry_diagnostics(
                     "mqtt_connected": st.mqtt_connected if st else None,
                     "last_mqtt_rx": st.last_mqtt_rx if st else None,
                     "connectivity": _station_connectivity_info(coord, st, now),
+                    "phase_settings": phase_settings(
+                        st.dashboard_charging_station_details if st else None
+                    ),
                     "dashboard_details": _payload_schema_info(
                         st.dashboard_charging_station_details if st else None,
                         sensitive_values,

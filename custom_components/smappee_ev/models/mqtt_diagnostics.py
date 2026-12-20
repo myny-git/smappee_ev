@@ -3,6 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TypedDict
+
+
+class LedUpdateDiagnostic(TypedDict):
+    """Only allowlisted LED fields, even if a message had no route."""
+
+    received_at: float
+    device_uuid_present: bool
+    device_id_present: bool
+    configuration_property_count: int | None
+    brightness_property_present: bool
+    brightness: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +36,7 @@ class MqttRoutingDiagnostics:
     station_coordinator_ids: dict[str, int]
     configured_routes: dict[str, list[MqttRouteDiagnosticTarget]] = field(default_factory=dict)
     observed_routes: dict[str, list[MqttRouteDiagnosticTarget]] = field(default_factory=dict)
+    led_updates: dict[str, LedUpdateDiagnostic] = field(default_factory=dict)
     client_count: int = 0
     started: bool = False
     messages_received: int = 0
