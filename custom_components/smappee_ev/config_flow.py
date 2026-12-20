@@ -128,7 +128,7 @@ class SmappeeEvConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return None if topologies else "invalid_station_serial"
         except ConfigEntryAuthFailed:
             return ERROR_AUTH_FAILED
-        except (SmappeeError, aiohttp.ClientError, RuntimeError, TimeoutError):
+        except SmappeeError, aiohttp.ClientError, RuntimeError, TimeoutError:
             return ERROR_CANNOT_CONNECT
         except Exception:
             # Remote payloads can contain credentials; do not log their contents.

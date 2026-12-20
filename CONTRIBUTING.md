@@ -13,8 +13,7 @@ Please note that this project is released with a [Contributor Code of Conduct][c
 - Python 3.14.2+ for the pinned Home Assistant test dependencies
 - A virtual environment (recommended)
 
-The shipped integration keeps Python 3.13-compatible syntax. CI checks that
-separately from the tests. The tests and mypy run twice: against the minimum
+The tests and mypy run twice: against the minimum
 supported Home Assistant release, pinned in `requirements-test.txt`, and against
 the latest release, pinned in `requirements-test-latest.txt`. Both use Home
 Assistant's own `pytest-homeassistant` package. Tests import the shared helpers

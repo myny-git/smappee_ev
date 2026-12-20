@@ -244,7 +244,7 @@ class DashboardMixin(CoordinatorMixin):
         try:
             number = float(value)
             return number if isfinite(number) else None
-        except (TypeError, ValueError, OverflowError):
+        except TypeError, ValueError, OverflowError:
             return None
 
     def _sync_dashboard_client_metadata(self, data: IntegrationData) -> None:

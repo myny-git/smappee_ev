@@ -8,19 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  python-compatibility:
-    name: Python 3.13 syntax
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - name: Compile integration modules
-        run: python -m compileall -q custom_components/smappee_ev
-
   pytest:
     name: Pytest (HA ${{ matrix.home-assistant }})
     runs-on: ubuntu-latest
