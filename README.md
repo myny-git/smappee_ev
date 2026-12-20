@@ -133,7 +133,13 @@ If `available` is false, wait for Dashboard discovery to complete and download
 the report again. A count of zero in `unmapped_measurements` with `available`
 true means that discovery recognised all listed measurement types.
 
-### Smart device, phase and LED diagnostics
+### Site limits and diagnostics (2026.12.2-beta.2)
+
+The maximum quarter-hour peak setting for capacity protection now goes up
+to **25 kW**. The overload protection setting goes up to **80 A**. Updating
+the integration keeps your existing settings.
+
+#### Smart device, phase and LED diagnostics
 
 When you download diagnostics in normal mode, the integration requests the
 smart device list once per distinct site, control or measurement location.
