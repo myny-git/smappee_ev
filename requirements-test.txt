@@ -10,7 +10,7 @@
 # homeassistant pin (which Dependabot ignores) then makes that install fail in CI
 # instead of silently testing a newer release. Bump both by hand, together, when
 # the minimum supported release changes.
-pytest-homeassistant==2026.11.3
+pytest-homeassistant==2026.12.2
 homeassistant==2026.11.3
 pytest-cov>=7.1.0,<8
 
