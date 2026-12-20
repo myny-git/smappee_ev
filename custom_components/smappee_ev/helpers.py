@@ -568,6 +568,16 @@ def format_as_hms(td: timedelta) -> str:
     return f"{hours:02}:{minutes:02}:{seconds:02}"
 
 
+def safe_str(value: object) -> str | None:
+    """Return a stripped string, or None for None, blanks and "none"/"null"."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.lower() in {"none", "null"}:
+        return None
+    return text or None
+
+
 def anonymize_uuid(uuid: str | None) -> str:
     """Mask a UUID while keeping it consistent for debugging."""
     if uuid is None:

@@ -1605,6 +1605,9 @@ class TestSmappeeCoordinator:
         assert coordinator._as_int(None, 5) == 5
         assert coordinator._as_int("invalid") is None
         assert coordinator._as_int("invalid", 5) == 5
+        # A boolean is not a number for any MQTT or Dashboard field.
+        assert coordinator._as_int(True) is None
+        assert coordinator._as_int(False, 5) == 5
 
     def test_derive_base_mode(self, coordinator):
         """Test UI mode derivation from strategy."""

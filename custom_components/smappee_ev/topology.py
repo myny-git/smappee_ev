@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from .api.device_handle import SmappeeDeviceHandle
+from .helpers import safe_str
 from .models.runtime_data import SmappeeConnectorRuntime, SmappeeLedRuntime, SmappeeStationRuntime
 from .models.state import DashboardObject, DashboardObjectList
 
@@ -30,16 +31,6 @@ def is_connector(dev: dict[str, Any]) -> bool:
     if isinstance(t, dict):
         return (t.get("category") or "").upper() == "CARCHARGER"
     return (dev.get("type") or "").upper() == "CARCHARGER"
-
-
-def safe_str(value: object) -> str | None:
-    """Return a stripped string, or None for None, blanks and "none"/"null"."""
-    if value is None:
-        return None
-    text = str(value).strip()
-    if text.lower() in {"none", "null"}:
-        return None
-    return text or None
 
 
 def _find_in(dev: dict, *keys: str) -> str | None:

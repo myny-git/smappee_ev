@@ -508,14 +508,6 @@ class DashboardMixin(CoordinatorMixin):
         return cast(bool, changed)
 
     @staticmethod
-    def _as_int(value: Any) -> int | None:
-        if isinstance(value, bool) or not isinstance(value, int | float | str):
-            return None
-        with suppress(TypeError, ValueError):
-            return int(value)
-        return None
-
-    @staticmethod
     def _as_bool(value: Any) -> bool | None:
         if isinstance(value, bool):
             return value

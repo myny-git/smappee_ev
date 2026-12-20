@@ -53,14 +53,6 @@ class MqttMixin(CoordinatorMixin):
         return name.split("/", 1)[0] if name else None
 
     @staticmethod
-    def _as_int(v: object, default: int | None = None) -> int | None:
-        if not isinstance(v, int | float | str):
-            return default
-        with suppress(TypeError, ValueError):
-            return int(v)
-        return default
-
-    @staticmethod
     def _derive_base_mode(mode: str | None, strategy: str | None) -> str | None:
         """Map raw API mode/strategy to the UI mode (STANDARD/SMART/SOLAR)."""
         m = (mode or "").upper()
