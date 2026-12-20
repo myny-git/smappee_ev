@@ -155,6 +155,7 @@ class MqttMixin(CoordinatorMixin):
                 if observation is not None:
                     result.connector(uuid).add("control_complete")
                     self._complete_control[uuid] = observation
+                self._observe_schedule_signal(uuid, payload, complete=observation is not None)
         elif topic.endswith("/power") or topic in (self._power_index_maps_by_topic or {}):
             changed |= self._handle_power(topic, payload, result)
         elif "/etc/chargingstation/acchargingstation/" in topic and topic.endswith("/properties"):
@@ -166,6 +167,20 @@ class MqttMixin(CoordinatorMixin):
         if changed or any(result.connector_fields.values()):
             self.async_update_listeners()
         return result
+
+    def _observe_schedule_signal(self, uuid: str, payload: dict, *, complete: bool) -> None:
+        """Only a complete packet can signal that the optimisation target disappeared."""
+        previous = self._schedule_signals.get(uuid, (None, None, None))
+        mode = self._get_any(payload, "chargingMode")
+        strategy = self._get_any(payload, "optimizationStrategy")
+        signal = (
+            mode if isinstance(mode, str) and mode.strip() else previous[0],
+            strategy if isinstance(strategy, str) and strategy.strip() else previous[1],
+            "optimisationTarget" in payload if complete else previous[2],
+        )
+        self._schedule_signals[uuid] = signal
+        if any(old is not None and old != new for old, new in zip(previous, signal, strict=True)):
+            self._queue_schedule_refresh(uuid)
 
     @staticmethod
     def _control_observation(payload: dict[str, Any]) -> dict[str, str] | None:

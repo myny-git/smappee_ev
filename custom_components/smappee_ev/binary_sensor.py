@@ -8,9 +8,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .api.device_handle import SmappeeDeviceHandle
 from .coordinator import SmappeeCoordinator, SmappeeSiteCoordinator
 from .coordinators.status import STATUS_SUBSYSTEMS, SmappeeStatusCoordinator
-from .entity import SmappeeSiteEntity
+from .entity import SmappeeConnectorEntity, SmappeeSiteEntity
 from .helpers import station_serial
 from .models.runtime_data import SmappeeEvConfigEntry
 
@@ -63,6 +64,22 @@ async def async_setup_entry(
             coord = first_bucket.station_coordinator if first_bucket else None
         if coord is not None:
             entities.append(SmappeeMqttConnectivity(coord, sid_int))
+        for station_uuid, bucket in site.stations.items():
+            station = bucket.station_coordinator
+            if station is None:
+                continue
+            for uuid, connector in bucket.connectors.items():
+                entities.extend(
+                    SmappeeSchedulesEnabled(
+                        station,
+                        connector.connector_client,
+                        sid_int,
+                        station_uuid,
+                        uuid,
+                        smart=smart,
+                    )
+                    for smart in (False, True)
+                )
 
     async_add_entities(entities, False)
 
@@ -105,6 +122,35 @@ class SmappeeServiceStatusSensor(CoordinatorEntity[SmappeeStatusCoordinator], Bi
         data = self.coordinator.data
         status = data.subsystems.get(self._subsystem) if data else None
         return None if status is None else status != "ok"
+
+
+class SmappeeSchedulesEnabled(SmappeeConnectorEntity, BinarySensorEntity):
+    """The Dashboard group flag is independent of each schedule and the current mode."""
+
+    def __init__(
+        self,
+        coordinator: SmappeeCoordinator,
+        api: SmappeeDeviceHandle,
+        sid: int,
+        station_uuid: str,
+        uuid: str,
+        *,
+        smart: bool,
+    ) -> None:
+        self._smart = smart
+        key = "smart_charging_schedules_enabled" if smart else "standard_charging_schedules_enabled"
+        self._attr_translation_key = key
+        super().__init__(
+            coordinator, api, sid, station_uuid, uuid, unique_suffix=f"binary_sensor:{key}"
+        )
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        st = self._conn_state
+        if st is None:
+            return None
+        return st.smart_schedules_enabled if self._smart else st.standard_schedules_enabled
 
 
 class SmappeeMqttConnectivity(SmappeeSiteEntity, BinarySensorEntity):

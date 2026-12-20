@@ -127,6 +127,9 @@ async def async_setup_entry(
                 entities.append(
                     SmappeeSmartChargingScheduleSensor(coord, client, sid_int, st_uuid, cuuid)
                 )
+                entities.append(
+                    SmappeeStandardChargingScheduleSensor(coord, client, sid_int, st_uuid, cuuid)
+                )
                 entities.append(SmappeeEVCCStateSensor(coord, client, sid_int, st_uuid, cuuid))
                 entities.append(SmappeeEvseStatusSensor(coord, client, sid_int, st_uuid, cuuid))
                 entities.append(
@@ -1039,14 +1042,93 @@ def _next_departure(schedules: list[ChargingSchedule], now: datetime) -> str | N
     return best[1] if best else None
 
 
+def _schedule_counts(schedules: list[ChargingSchedule], enabled: bool | None) -> dict[str, object]:
+    return {
+        "enabled": enabled,
+        "schedule_count": len(schedules),
+        "enabled_schedule_count": sum(s.active is True for s in schedules),
+    }
+
+
+def _overnight(schedule: ChargingSchedule) -> bool | None:
+    start, end = schedule.operating_window_from, schedule.operating_window_to
+    return end < start if start and end else None
+
+
+def _next_standard(st: ConnectorState | None) -> ChargingSchedule | None:
+    """Only Smappee knows which window applies to the current session."""
+    if st is None or st.standard_schedules_enabled is not True:
+        return None
+    return next(
+        (
+            window
+            for window in st.standard_charging_schedules or []
+            if window.active is True
+            and window.upcoming is True
+            and window.operating_window_from
+            and window.operating_window_to
+        ),
+        None,
+    )
+
+
+class SmappeeStandardChargingScheduleSensor(SmappeeConnectorEntity, SensorEntity):
+    """Start of the upcoming Standard window, including overnight windows."""
+
+    _attr_translation_key = "standard_charging_schedule"
+    _unrecorded_attributes = frozenset({"schedules"})
+
+    def __init__(
+        self,
+        c: SmappeeCoordinator,
+        api: SmappeeDeviceHandle,
+        sid: int,
+        station_uuid: str,
+        uuid: str,
+    ) -> None:
+        super().__init__(
+            c, api, sid, station_uuid, uuid, unique_suffix="sensor:standard_charging_schedule"
+        )
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        window = _next_standard(self._conn_state)
+        return window.operating_window_from if window else None
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, object] | None:
+        st = self._conn_state
+        if st is None or st.standard_charging_schedules is None:
+            return None
+        window = _next_standard(st)
+        return {
+            **_schedule_counts(st.standard_charging_schedules, st.standard_schedules_enabled),
+            "next_start": window.operating_window_from if window else None,
+            "next_end": window.operating_window_to if window else None,
+            "next_days": window.day_types if window else [],
+            "overnight": _overnight(window) if window else None,
+            "schedules": [
+                {
+                    "days": item.day_types,
+                    "active": item.active,
+                    "start": item.operating_window_from,
+                    "end": item.operating_window_to,
+                    "upcoming": item is window,
+                    "overnight": _overnight(item),
+                }
+                for item in st.standard_charging_schedules
+            ],
+        }
+
+
 class SmappeeSmartChargingScheduleSensor(SmappeeConnectorEntity, SensorEntity):
     """Read-only view of the smart-charging schedules set in the Smappee app.
 
     The value is the departure time (HH:MM) of the next upcoming schedule;
-    every schedule with its target is in the attributes. Schedules come from
-    the Dashboard load-management payload the coordinator already refreshes,
-    so this adds no extra API calls. Setting schedules stays in the app for
-    now (#287).
+    every schedule with its target is in the attributes. The coordinator reads
+    Dashboard load management and the Smappee app manages changes (#287, #374).
     """
 
     _attr_translation_key = "smart_charging_schedule"
@@ -1069,7 +1151,7 @@ class SmappeeSmartChargingScheduleSensor(SmappeeConnectorEntity, SensorEntity):
     @override
     def native_value(self) -> str | None:
         st = self._conn_state
-        if st is None or not st.charging_schedules:
+        if st is None or not st.charging_schedules or st.smart_schedules_enabled is False:
             return None
         return _next_departure(st.charging_schedules, dt_util.now())
 
@@ -1080,6 +1162,7 @@ class SmappeeSmartChargingScheduleSensor(SmappeeConnectorEntity, SensorEntity):
         if st is None or st.charging_schedules is None:
             return None
         return {
+            **_schedule_counts(st.charging_schedules, st.smart_schedules_enabled),
             "load_management_active": st.load_management_active,
             "optimization_strategy": st.optimization_strategy,
             "schedules": [

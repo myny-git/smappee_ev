@@ -8,10 +8,10 @@ from datetime import datetime
 from inspect import iscoroutinefunction
 import logging
 from math import isfinite
-from time import time as _now
+from time import monotonic, time as _now
 from typing import Any, cast
 
-from homeassistant.core import CALLBACK_TYPE
+from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.event import async_call_later
 
@@ -34,6 +34,8 @@ from ..state_updates import StateChanges, state_staging_copy
 from .base import CoordinatorMixin
 
 _LOGGER = logging.getLogger(__name__)
+_SCHEDULE_SETTLE_SECONDS = 3
+_SCHEDULE_MIN_INTERVAL = 15
 
 
 class DashboardMixin(CoordinatorMixin):
@@ -43,6 +45,10 @@ class DashboardMixin(CoordinatorMixin):
     _last_dashboard_warning: float
     _dashboard_refresh_unsub: CALLBACK_TYPE | None
     _dashboard_refresh_task: asyncio.Task[None] | None
+    _schedule_refresh_task: asyncio.Task[None] | None
+    _schedule_refresh_unsub: CALLBACK_TYPE | None
+    _pending_schedules: set[str]
+    _schedule_refresh_after: float
 
     async def _maybe_refresh_dashboard_data(
         self, data: IntegrationData, force: bool = False
@@ -141,7 +147,58 @@ class DashboardMixin(CoordinatorMixin):
             changed |= await self._refresh_dashboard_load_management(data)
             return changed
 
-    async def _refresh_dashboard_load_management(self, data: IntegrationData) -> bool:
+    def _queue_schedule_refresh(self, uuid: str) -> None:
+        """Batch MQTT hints per station without moving the regular Dashboard deadline."""
+        if (
+            self._is_stopping
+            or self.dashboard_client is None
+            or not self.data.connectors[uuid].dashboard_device_id
+        ):
+            return
+        self._pending_schedules.add(uuid)
+        self._arm_schedule_refresh()
+
+    def _arm_schedule_refresh(self) -> None:
+        if self._schedule_refresh_task is not None or not self._pending_schedules:
+            return
+        if self._schedule_refresh_unsub is not None:
+            self._schedule_refresh_unsub()
+        delay = max(_SCHEDULE_SETTLE_SECONDS, self._schedule_refresh_after - monotonic())
+        self._schedule_refresh_unsub = async_call_later(
+            self.hass, delay, self._start_schedule_refresh
+        )
+
+    @callback
+    def _start_schedule_refresh(self, _now: datetime) -> None:
+        self._schedule_refresh_unsub = None
+        if self._is_stopping:
+            return
+        task = self.hass.async_create_task(self._async_refresh_schedules())
+        self._schedule_refresh_task = task
+        task.add_done_callback(self._log_background_task_exception)
+
+    async def _async_refresh_schedules(self) -> None:
+        """Read only changed connectors and keep newer MQTT mode and session data."""
+        try:
+            async with self._dashboard_refresh_lock:
+                if self._is_stopping or self.data is None:
+                    return
+                requested = self._pending_schedules.copy()
+                self._pending_schedules.clear()
+                self._schedule_refresh_after = monotonic() + _SCHEDULE_MIN_INTERVAL
+                if await self._refresh_dashboard_load_management(self.data, only=requested):
+                    self.async_update_listeners()
+        except ConfigEntryAuthFailed:
+            if not self._is_stopping:
+                self._start_background_reauth()
+        finally:
+            self._schedule_refresh_task = None
+            if not self._is_stopping and self.data is not None:
+                self._arm_schedule_refresh()
+
+    async def _refresh_dashboard_load_management(
+        self, data: IntegrationData, *, only: set[str] | None = None
+    ) -> bool:
         """Refresh per-connector Dashboard load-management state."""
         method = getattr(self.dashboard_client, "async_get_load_management", None)
         if method is None or not iscoroutinefunction(method):
@@ -149,7 +206,7 @@ class DashboardMixin(CoordinatorMixin):
         calls = {
             uuid: method(self.station_client.service_location_id, conn.dashboard_device_id)
             for uuid, conn in data.connectors.items()
-            if conn.dashboard_device_id
+            if conn.dashboard_device_id and (only is None or uuid in only)
         }
         if not calls:
             return False
@@ -167,7 +224,17 @@ class DashboardMixin(CoordinatorMixin):
                     raise result
                 errors.append(f"load management {anonymize_uuid(uuid)}: {result}")
                 continue
-            if isinstance(result, dict):
+            if isinstance(result, dict) and only is not None:
+                # The REST poll can replace self.data during a request. Apply only
+                # schedule fields to the live connector, never stale charging modes.
+                current = self.data.connectors.get(uuid) if self.data is not None else None
+                if (
+                    current is not None
+                    and not self._is_stopping
+                    and current.dashboard_device_id == data.connectors[uuid].dashboard_device_id
+                ):
+                    changed |= self._merge_charging_schedules(current, result)
+            elif isinstance(result, dict):
                 changed |= self._merge_dashboard_load_management(data.connectors[uuid], result)
 
         if errors:
@@ -180,19 +247,53 @@ class DashboardMixin(CoordinatorMixin):
         if strategy:
             changed |= self._set_if_changed(conn, "optimization_strategy", strategy)
             changed |= self._sync_base_mode(conn)
+        changed |= self._merge_charging_schedules(conn, payload)
+        return changed
+
+    def _merge_charging_schedules(self, conn: ConnectorState, payload: MqttPayload) -> bool:
+        """Prefer strategy groups, which have independent switches and upcoming flags."""
+        changed = False
         active = self._as_bool(payload.get("active"))
         if active is not None:
             changed |= self._set_if_changed(conn, "load_management_active", active)
-        schedules = payload.get("schedules")
-        if isinstance(schedules, list):
-            parsed = [
-                schedule
-                for item in schedules
-                if isinstance(item, dict)
-                and (schedule := self._parse_charging_schedule(item)) is not None
-            ]
-            changed |= self._set_if_changed(conn, "charging_schedules", parsed)
+        groups = payload.get("schedulesForOptimizationStrategy")
+        # Older responses have only the top-level Smart list.
+        smart = payload.get("schedules")
+        if isinstance(groups, list):
+            for group in groups:
+                strategies = (
+                    group.get("optimizationStrategies") if isinstance(group, dict) else None
+                )
+                if not isinstance(strategies, list):
+                    continue
+                enabled = self._as_bool(group.get("active"))
+                rows = group.get("schedules")
+                if "NONE" in strategies:
+                    if enabled is not None:
+                        changed |= self._set_if_changed(conn, "standard_schedules_enabled", enabled)
+                    if isinstance(rows, list):
+                        changed |= self._set_if_changed(
+                            conn, "standard_charging_schedules", self._parse_schedules(rows)
+                        )
+                elif "SCHEDULES_ONLY" in strategies or "SCHEDULES_FIRST_THEN_EXCESS" in strategies:
+                    if enabled is not None:
+                        changed |= self._set_if_changed(conn, "smart_schedules_enabled", enabled)
+                    if isinstance(rows, list):
+                        smart = rows
+        if isinstance(smart, list):
+            changed |= self._set_if_changed(
+                conn, "charging_schedules", self._parse_schedules(smart)
+            )
         return changed
+
+    @classmethod
+    def _parse_schedules(cls, rows: list[Any]) -> list[ChargingSchedule]:
+        return [
+            schedule
+            for item in rows
+            if isinstance(item, dict)
+            and (schedule := cls._parse_charging_schedule(item)) is not None
+        ]
 
     @classmethod
     def _parse_charging_schedule(cls, item: dict[str, Any]) -> ChargingSchedule | None:

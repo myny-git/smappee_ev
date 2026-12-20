@@ -279,6 +279,12 @@
   },
   "entity": {
     "binary_sensor": {
+      "standard_charging_schedules_enabled": {
+        "name": "Programmes de charge standard activés"
+      },
+      "smart_charging_schedules_enabled": {
+        "name": "Programmes de charge intelligente activés"
+      },
       "mqtt_connected": {
         "name": "MQTT connecté"
       },
@@ -472,6 +478,9 @@
           "stopped": "Arrêté",
           "smart": "Smart"
         }
+      },
+      "standard_charging_schedule": {
+        "name": "Programme de charge standard"
       },
       "smart_charging_schedule": {
         "name": "Programme de charge intelligent"

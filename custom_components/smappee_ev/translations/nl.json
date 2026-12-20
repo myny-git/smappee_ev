@@ -279,6 +279,12 @@
   },
   "entity": {
     "binary_sensor": {
+      "standard_charging_schedules_enabled": {
+        "name": "Standaardlaadschema's ingeschakeld"
+      },
+      "smart_charging_schedules_enabled": {
+        "name": "Slimme laadschema's ingeschakeld"
+      },
       "mqtt_connected": {
         "name": "MQTT verbonden"
       },
@@ -472,6 +478,9 @@
           "stopped": "Gestopt",
           "smart": "Smart"
         }
+      },
+      "standard_charging_schedule": {
+        "name": "Standaardlaadschema"
       },
       "smart_charging_schedule": {
         "name": "Slim laadschema"

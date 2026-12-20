@@ -100,6 +100,29 @@ number platform setup, preserving entity IDs and user customizations. If duplica
 entries already exist, they are retained and a warning is logged; they are not
 automatically deleted.
 
+### Charging schedules
+
+Each connector has four read-only schedule entities. Manage schedules in the
+Smappee app.
+
+- **Standard charging schedule** shows the start time of the window Smappee
+  marks as upcoming. The state is unknown when the group is disabled or no
+  window is marked. Its attributes include the end time, days and whether the
+  window crosses midnight.
+- **Smart charging schedule** shows the next departure. It uses Smappee's
+  selection first, then the weekly schedule and Home Assistant's local time
+  if no departure is marked. Older Dashboard responses still work.
+- **Standard charging schedules enabled** and **Smart charging schedules
+  enabled** show the two group settings. A group can remain on when all
+  individual schedules are off. Check `enabled_schedule_count` and the
+  `schedules` attribute on the corresponding time sensor for the details.
+
+The integration checks schedules during the regular 30-minute Dashboard
+refresh. A change in charging mode, optimisation strategy or presence of
+the optimisation target in MQTT charging state messages can trigger an
+earlier read for the affected connector. Edits to times alone may only
+appear after the regular refresh.
+
 ### CT submeters (2026.12.2-beta.1)
 
 Smappee EV automatically adds a device under the site for each non-charger

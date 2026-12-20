@@ -383,6 +383,11 @@ class SmappeeStationCoordinator(
         self._dashboard_refresh_lock = asyncio.Lock()
         self._dashboard_refresh_unsub: CALLBACK_TYPE | None = None
         self._dashboard_refresh_task: asyncio.Task | None = None
+        self._schedule_signals: dict[str, tuple[str | None, str | None, bool | None]] = {}
+        self._pending_schedules: set[str] = set()
+        self._schedule_refresh_unsub: CALLBACK_TYPE | None = None
+        self._schedule_refresh_task: asyncio.Task[None] | None = None
+        self._schedule_refresh_after = 0.0
         self._shutting_down = False
 
     @override
@@ -543,7 +548,11 @@ class SmappeeStationCoordinator(
         await super().async_shutdown()
         tasks = [
             task
-            for task in (self._dashboard_refresh_task, self._session_refresh_task)
+            for task in (
+                self._dashboard_refresh_task,
+                self._session_refresh_task,
+                self._schedule_refresh_task,
+            )
             if task is not None
         ]
         if tasks:
@@ -570,6 +579,12 @@ class SmappeeStationCoordinator(
         self._cancel_active_session_loop()
         self._cancel_final_session_refreshes()
         self._cancel_dashboard_refresh_timer()
+        self._pending_schedules.clear()
+        if self._schedule_refresh_unsub is not None:
+            self._schedule_refresh_unsub()
+            self._schedule_refresh_unsub = None
+        if self._schedule_refresh_task is not None:
+            self._schedule_refresh_task.cancel()
 
         task = self._dashboard_refresh_task
         if task is not None and not task.done():
