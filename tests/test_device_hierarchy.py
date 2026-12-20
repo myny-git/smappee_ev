@@ -410,7 +410,7 @@ async def test_connector_warnings_mask_serials_and_connector_uuids(hass, entry, 
         if "stays a regular device" in record.message
     )
     assert warning == (
-        "Connector device connector:100:200:6230****0364:7f3c****1f23 stays a regular device: "
+        "Connector device connector:100:200:623****364:7f3****f23 stays a regular device: "
         "Home Assistant refused the conversion"
     )
     assert serial not in caplog.text

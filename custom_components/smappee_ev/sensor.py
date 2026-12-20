@@ -10,11 +10,11 @@ import logging
 from typing import Any, Protocol, override
 
 from homeassistant.components.sensor import (
-    ATTR_LAST_RESET,
     RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorEntityStateAttribute,
     SensorExtraStoredData,
     SensorStateClass,
 )
@@ -1312,7 +1312,10 @@ def _newest_session(sessions: list[dict[str, Any]]) -> dict[str, Any]:
 class ConnectorSessionEnergySensor(SmappeeConnectorEntity, RestoreSensor):
     """Energy reported for the current or most recent cloud charging session."""
 
-    _unrecorded_attributes = frozenset({"session_queried_at"})
+    # The duration changes on every update while charging; keep it out of history.
+    _unrecorded_attributes = frozenset(
+        {"session_queried_at", "duration_minutes", "duration_formatted"}
+    )
 
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL
@@ -1348,7 +1351,9 @@ class ConnectorSessionEnergySensor(SmappeeConnectorEntity, RestoreSensor):
         last_data = await self.async_get_last_sensor_data()
         last_state = await self.async_get_last_state()
         energy = _coerce_float(last_data.native_value) if last_data else None
-        raw_reset = last_state.attributes.get(ATTR_LAST_RESET) if last_state else None
+        raw_reset = (
+            last_state.attributes.get(SensorEntityStateAttribute.LAST_RESET) if last_state else None
+        )
         last_reset = dt_util.parse_datetime(raw_reset) if isinstance(raw_reset, str) else None
         if energy is not None and last_reset is not None and self._reported_session is None:
             restored = {"energy": energy, "from": int(last_reset.timestamp() * 1000)}

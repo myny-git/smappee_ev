@@ -563,7 +563,7 @@ class TestSmappeeCoordinator:
 
         assert not changed
         message = warning.call_args.args[1]
-        assert "test****uuid" in message
+        assert "tes****uid" in message
         assert "test_uuid" not in message
 
     @pytest.mark.asyncio
@@ -901,6 +901,41 @@ class TestSmappeeCoordinator:
         assert result.led_brightness is None
         assert result.available is None
         assert result.api_available is False
+
+    @pytest.mark.asyncio
+    async def test_malformed_smart_device_properties_do_not_break_the_poll(self, coordinator):
+        """A null or malformed property list, e.g. from another device at the location,
+        must not raise and make every station and connector entity unavailable."""
+        brightness = {
+            "spec": {"name": "etc.smart.device.type.car.charger.led.config.brightness"},
+            "value": {"value": 40},
+        }
+        coordinator.station_client.async_get_smartdevices = AsyncMock(
+            return_value=[
+                None,
+                {"configurationProperties": None},
+                {"configurationProperties": [None, "x", {"spec": None}]},
+                {"configurationProperties": [brightness]},
+            ]
+        )
+        station = await coordinator._fetch_station_state(coordinator.station_client)
+        assert station.api_available is True
+        assert station.led_brightness == 40
+
+        client = coordinator.connector_clients["test_uuid"]
+        client.async_get_smartdevice = AsyncMock(
+            return_value={
+                "properties": [
+                    None,
+                    {"spec": "x"},
+                    {"spec": {"name": "chargingState"}, "value": "Charging"},
+                ],
+                "configurationProperties": None,
+            }
+        )
+        snapshot = await coordinator._fetch_connector_state(client)
+        assert snapshot.state.session_state == "Charging"
+        assert snapshot.reported_max_current is None
 
     def test_rest_poll_keeps_reported_station_availability(self, coordinator):
         """The poll never reads availability, so it must not replace a reported value."""

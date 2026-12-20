@@ -361,6 +361,6 @@ async def test_topology_debug_line_masks_serial_numbers(client, caplog):
     ):
         assert await discovery.dashboard_discover_topologies(client) == [topology]
 
-    assert "station_serial=6220****2345" in caplog.text
+    assert "station_serial=622****345" in caplog.text
     for serial in ("6220012345", "5130012345", "5130067890"):
         assert serial not in caplog.text

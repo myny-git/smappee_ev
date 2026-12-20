@@ -575,4 +575,4 @@ def anonymize_uuid(uuid: str | None) -> str:
     if not uuid or len(uuid) < 8:
         return "****"
 
-    return f"{uuid[:4]}****{uuid[-4:]}"
+    return f"{uuid[:3]}****{uuid[-3:]}"
