@@ -100,7 +100,14 @@ def endpoint_template(method: str, path: str) -> str:
         and (
             index == 0
             or segments[index - 1]
-            not in {"devices", "actions", "servicelocation", "chargingstations"}
+            not in {
+                "devices",
+                "actions",
+                "servicelocation",
+                "chargingstations",
+                "output",
+                "controls",
+            }
         )
         else "{}"
         for index, segment in enumerate(segments)
@@ -109,6 +116,7 @@ def endpoint_template(method: str, path: str) -> str:
 
 
 _WRITE_NAMES = {
+    "setOutputState": "setOutputState",
     "startCharging": "startCharging",
     "pauseCharging": "pauseCharging",
     "stopCharging": "stopCharging",
@@ -524,11 +532,24 @@ class SmappeeDashboardClient:
     async def async_get_location_devices(
         self, service_location_id: int | str
     ) -> DashboardObjectList | None:
-        """Read physical hardware only for a requested diagnostic export."""
+        """Read location hardware, including Output Module controls."""
         data = await self._request(
             "GET", f"v10/servicelocation/{service_location_id}/devices", return_json=True
         )
         return data if isinstance(data, list) else None
+
+    async def async_set_output_state(
+        self, sid: int, serial: str, control_id: str, config_id: str, enabled: bool
+    ) -> bool:
+        """Select one Dashboard configuration without sending any other output states."""
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", serial) or not re.fullmatch(r"[0-9]+", control_id):
+            raise SmappeeProtocolError("Invalid output identifier")
+        payload = {"id": config_id, "name": "ON" if enabled else "OFF"}
+        path = f"v10/servicelocation/{sid}/homecontrol/output/{serial}/controls/{control_id}/state"
+        stats = self.request_stats.begin_write(
+            sid, f"output:{serial}:{control_id}", "setOutputState", payload
+        )
+        return await self._write_command("PUT", path, payload, stats)
 
     async def async_get_controllable_nodes(
         self, service_location_id: int | str
@@ -689,12 +710,20 @@ class SmappeeDashboardClient:
         if action:
             path += f"/actions/{name}"
         stats = self.request_stats.begin_write(service_location_id, device_id, name, payload)
+        return await self._write_command("POST" if action else "PATCH", path, payload, stats)
+
+    async def _write_command(
+        self,
+        method: str,
+        path: str,
+        payload: DashboardObjectList | DashboardObject,
+        stats: _DeviceWrites,
+    ) -> bool:
+        """Count each logical command once, including failures during authentication."""
         success = False
         try:
             success = bool(
-                await self._request(
-                    "POST" if action else "PATCH", path, json=payload, expected=(200, 201, 204)
-                )
+                await self._request(method, path, json=payload, expected=(200, 201, 204))
             )
             return success
         finally:

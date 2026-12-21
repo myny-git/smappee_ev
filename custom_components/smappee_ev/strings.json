@@ -110,6 +110,12 @@
     "connector_method_not_found": {
       "message": "Connector method {method_name} not found."
     },
+    "output_unavailable": {
+      "message": "This output is unavailable. Check its state in the Smappee Dashboard."
+    },
+    "output_unconfirmed": {
+      "message": "The output command could not be confirmed. Check its state in the Smappee Dashboard."
+    },
     "connector_service_failed": {
       "message": "Connector service {method_name} failed: {error}"
     },

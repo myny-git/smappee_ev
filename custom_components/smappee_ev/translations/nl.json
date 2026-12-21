@@ -110,6 +110,12 @@
     "connector_method_not_found": {
       "message": "Connectormethode {method_name} niet gevonden."
     },
+    "output_unavailable": {
+      "message": "Deze uitgang is niet beschikbaar. Controleer de stand in het Smappee-dashboard."
+    },
+    "output_unconfirmed": {
+      "message": "De opdracht voor deze uitgang kon niet worden bevestigd. Controleer de stand in het Smappee-dashboard."
+    },
     "connector_service_failed": {
       "message": "Connectorservice {method_name} mislukt: {error}"
     },

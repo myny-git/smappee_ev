@@ -110,6 +110,12 @@
     "connector_method_not_found": {
       "message": "Méthode connector {method_name} introuvable."
     },
+    "output_unavailable": {
+      "message": "Cette sortie est indisponible. Vérifiez son état dans le tableau de bord Smappee."
+    },
+    "output_unconfirmed": {
+      "message": "La commande de cette sortie n'a pas pu être confirmée. Vérifiez son état dans le tableau de bord Smappee."
+    },
     "connector_service_failed": {
       "message": "Service connector {method_name} échoué : {error}"
     },

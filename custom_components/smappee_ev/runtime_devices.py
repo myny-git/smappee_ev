@@ -245,6 +245,8 @@ def current_device_identifiers(entry: SmappeeEvConfigEntry) -> set[str]:
         identifiers.add(rd.status_coordinator.unique_id_prefix)
     for sid, site in rd.sites.items():
         identifiers.add(site_device_identifier(sid)[1])
+        if site.output_coordinator is not None:
+            identifiers.update(site.output_coordinator.device_identifiers)
         if isinstance(site.site_coordinator, SmappeeSiteCoordinator):
             identifiers.update(
                 meter.identifier(sid)[1] for meter in site.site_coordinator.submeters.values()

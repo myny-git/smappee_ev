@@ -18,6 +18,7 @@ from .api.errors import (
     SmappeeRateLimitError,
 )
 from .models.runtime_data import RuntimeData, RuntimeMode, SmappeeSiteRuntime
+from .output_module import binary_control
 
 # Export only recognised capabilities and states, never action arguments or topics.
 _CATEGORY = re.compile(r"[A-Z][A-Z_]{0,62}")
@@ -41,7 +42,7 @@ _PHASE = re.compile(
     r"|[123]X(?:230|400)V?(?:[+_]N)?|(?:SINGLE|THREE)[_-]?PHASE[_-]?(?:230|400)V?)"
 )
 _MODULE_TYPE = re.compile(
-    r"[A-Z][A-Z_]{0,62}|(?i:(?:AC|DC)?(?:LED|CHARGING|POWER|OUTPUT|INPUT|RELAY|METER)"
+    r"SMAPPEE2|[A-Z][A-Z_]{0,62}|(?i:(?:AC|DC)?(?:LED|CHARGING|POWER|OUTPUT|INPUT|RELAY|METER)"
     r"(?:Module|Controller|Board|Box)?[0-9]{0,2})",
     re.ASCII,
 )
@@ -52,7 +53,7 @@ _POSITION = re.compile(
 )
 _VERSION = re.compile(r"(?:[vV]|EC )?[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}(?:[-+][0-9]{1,6})?")
 _GATEWAY = re.compile(
-    r"(?:SMAPPEE[ _-]?)?(?:GENIUS(?:[ _-]?FLEX)?|(?:ETHERNET[ _-]?)?CONNECT|INFINITY|WIFI[ _-]?CONNECT|SOLAR|ENERGY)",
+    r"SMAPPEE2|(?:SMAPPEE[ _-]?)?(?:GENIUS(?:[ _-]?FLEX)?|(?:ETHERNET[ _-]?)?CONNECT|INFINITY|WIFI[ _-]?CONNECT|SOLAR|ENERGY)",
     re.ASCII | re.IGNORECASE,
 )
 
@@ -210,6 +211,28 @@ def _device_summary(device: dict[str, Any]) -> dict[str, Any]:
 def _output_info(device: dict[str, Any], schema: dict[str, Any] | None = None) -> dict[str, Any]:
     """Keep output counts, never names or arbitrary nested settings."""
     summary: dict[str, Any] = {}
+    output = device.get("output")
+    if isinstance(output, dict) and device.get("type") == "OUTPUT_MODULE":
+        summary["output_module_present"] = True
+        if isinstance(channels := output.get("channels"), list):
+            summary["output_count"] = len(channels)
+        if isinstance(rows := output.get("controls"), list):
+            controls = []
+            for index, row in enumerate(rows):
+                if not isinstance(row, dict):
+                    continue
+                binary = binary_control(row)
+                channel = row.get("updateChannel")
+                controls.append(
+                    {
+                        "index": index,
+                        "active": row.get("active") is True,
+                        "binary": binary is not None,
+                        "is_on": binary.is_on if binary else None,
+                        "mqtt": isinstance(channel, dict) and channel.get("protocol") == "MQTT",
+                    }
+                )
+            summary["output_controls"] = controls
     module = device.get("outputModule")
     if isinstance(module, dict):
         summary["output_module_present"] = True

@@ -203,16 +203,40 @@ Expand `childModules` to see nested hardware. Where available, the report shows
 the module type, active state, position, firmware versions, smart device
 capabilities and which identifier fields were present. It omits identifier
 values and custom labels. `phase_fields_omitted` distinguishes null values
-from unrecognised values. This inventory does not add Output Module controls
-or manual phase switching.
+from unrecognised values. Manual phase switching remains unavailable.
+
+### Smappee Output Module (2026.12.2-beta.5)
+
+In normal Dashboard mode the integration reads the parent site's hardware
+inventory at setup. Each active Output Module with supported controls appears
+as a device linked to the site. Its switches use the names configured in
+Smappee. **On** activates the named action, so turning on a control named
+“Block heating” requests a block.
+
+The integration uses active controls with exactly one ON and one OFF
+configuration. A channel marked `NONE` can still belong to a valid control.
+Startup and diagnostics never switch outputs. After a command Home Assistant
+reads back the inventory and reports an error if it cannot confirm the
+requested state. Missing or ambiguous states make the switch unavailable.
+
+Sites with enabled switches refresh every 30 minutes. For an earlier check
+after a change in Smappee, run `homeassistant.update_entity` on one of the
+switches. Reload the integration to discover new controls or retry a failed
+initial inventory read.
+
+In diagnostics, `hardware_devices.items[].output_controls` lists the active
+flag, binary capability, reported state and presence of an MQTT channel.
+`sites_detail[].output_modules` shows the last inventory read result and
+anonymous MQTT counters. A registered topic means an existing site client
+matched the module's channel. It does not confirm delivery. MQTT messages
+are used only for diagnostics. Switch state always comes from the Dashboard.
 
 ### Hardware and command diagnostics (2026.12.2-beta.4)
 
 In normal mode, downloading diagnostics also reads `/devices` and
 `/homecontrol/controllablenodes` once per distinct location. The export
 shares an eight-second budget across the inventory requests. A failed
-request can leave a partial report. These reads add no periodic polling
-and never operate an output.
+request can leave a partial report. Downloading diagnostics never operates an output.
 
 Under `data.sites_detail[].smart_devices[]`, check each location separately.
 The existing `devices` list covers smart devices. The new `hardware_devices`
@@ -225,7 +249,8 @@ The site also reports a recognised gateway type when available.
 
 To investigate frequent commands, compare `data.dashboard.request_stats.smart_device_writes`
 with `data.stations[].smart_device_writes`. The counters cover smart device
-actions and property updates since the Dashboard client started. They count
+actions and property updates since the Dashboard client started. The global
+summary also includes Output Module commands as `setOutputState`. They count
 a command once across authentication retries. Repeats and mean intervals
 compare consecutive commands to the same device. The counters cannot
 identify which automation initiated a command.

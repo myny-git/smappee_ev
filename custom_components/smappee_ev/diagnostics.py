@@ -95,7 +95,7 @@ def _obfuscate(value: object, *, keep: int = 4) -> str | None:
 
 
 _SERVICE_LOCATION_TOPIC_RE = re.compile(r"(?<=servicelocation/)[^/]+")
-_DEVICE_TOPIC_RE = re.compile(r"(?<=devices/)(?!updated$)[^/]+")
+_DEVICE_TOPIC_RE = re.compile(r"(?:(?<=devices/)(?!updated$)|(?<=outputmodule/))[^/]+")
 
 
 def _topic_alias(prefix: str, value: str) -> str:
@@ -1282,6 +1282,19 @@ async def async_get_config_entry_diagnostics(
                 "mqtt": _mqtt_info(mqtt_obj, sensitive_values),
                 "mqtt_routing": _mqtt_routing_info(routing_states, site),
                 "smart_devices": site_devices(site, inventory),
+                "output_modules": {
+                    "last_read_success": site.output_coordinator.last_update_success,
+                    "mqtt": [
+                        {
+                            "registered": item.registered,
+                            "received": item.count,
+                            "last_fields": list(item.fields),
+                        }
+                        for item in site.output_coordinator.messages.values()
+                    ],
+                }
+                if site.output_coordinator
+                else None,
                 **_meter_diagnostics(site.highlevel_configs),
             }
         )
