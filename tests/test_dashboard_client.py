@@ -1105,3 +1105,71 @@ async def test_request_stats_count_endpoints_without_identifiers_and_rate_limits
     }
     assert stats.rate_limited == 1
     assert "5010012345" not in json.dumps(stats.requests_by_endpoint)
+
+
+async def test_location_inventory_uses_only_the_two_read_endpoints():
+    session = _Session(
+        requests=[
+            _Response(200, [{"type": "POWERBOX"}]),
+            _Response(200, []),
+            _Response(200, {"private": True}),
+            _Response(200, None),
+        ]
+    )
+    client = _client(session)
+    client.async_ensure_auth = AsyncMock(return_value=True)
+    assert await client.async_get_location_devices(321) == [{"type": "POWERBOX"}]
+    assert await client.async_get_controllable_nodes(321) == []
+    assert await client.async_get_location_devices(322) is None
+    assert await client.async_get_controllable_nodes(322) is None
+    assert [(method, url.split("/api/")[-1]) for method, url, _ in session.request_calls] == [
+        ("GET", f"v10/servicelocation/{sid}/{path}")
+        for sid in (321, 322)
+        for path in ("devices", "homecontrol/controllablenodes")
+    ]
+
+
+async def test_command_diagnostics_separate_retries_repeats_and_device_ids():
+    session = _Session(
+        requests=[
+            _Response(401),
+            _Response(200),
+            _Response(200),
+            _Response(204),
+            _Response(200),
+            _Response(500),
+            _Response(200),
+        ]
+    )
+    client = _client(session)
+    client.async_ensure_auth = AsyncMock(return_value=True)
+    client._async_refresh_or_login = AsyncMock(return_value=True)
+    await client.async_set_percentage_limit(111111, "private", 15)
+    await client.async_set_led_brightness(222222, "private", 50)
+    await client.async_set_percentage_limit(111111, "private", 15)
+    await client.async_set_percentage_limit(111111, "private", 20)
+    with pytest.raises(SmappeeServerError):
+        await client.async_pause_charging(111111, "private")
+    await client.async_execute_device_action(111111, "private", "secret", [{"name": "sensitive"}])
+    stats = client.request_stats
+    assert stats.auth_retries == 1
+    assert sum(stats.requests_by_endpoint.values()) == 7
+    summary = stats.write_summary()
+    assert summary["total"] == 6
+    assert summary["succeeded"] == 5
+    assert summary["failed"] == 1
+    assert summary["consecutive_repeats"] == 1
+    assert summary["by_operation"] == {
+        "setPercentageLimit": 3,
+        "pauseCharging": 1,
+        "setBrightness": 1,
+        "other": 1,
+    }
+    assert summary["mean_device_interval_s"] >= 0
+    led = stats.write_summary({("222222", "private")})
+    assert led["by_operation"] == {"setBrightness": 1}
+    assert led["mean_device_interval_s"] is None
+    serialized = json.dumps([summary, stats.requests_by_endpoint])
+    for secret in ("111111", "222222", "private", "secret", "sensitive"):
+        assert secret not in serialized
+        assert secret not in repr(stats)

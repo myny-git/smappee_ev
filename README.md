@@ -206,6 +206,36 @@ values and custom labels. `phase_fields_omitted` distinguishes null values
 from unrecognised values. This inventory does not add Output Module controls
 or manual phase switching.
 
+### Hardware and command diagnostics (2026.12.2-beta.4)
+
+In normal mode, downloading diagnostics also reads `/devices` and
+`/homecontrol/controllablenodes` once per distinct location. The export
+shares an eight-second budget across the inventory requests. A failed
+request can leave a partial report. These reads add no periodic polling
+and never operate an output.
+
+Under `data.sites_detail[].smart_devices[]`, check each location separately.
+The existing `devices` list covers smart devices. The new `hardware_devices`
+and `controllable_nodes` sections have independent availability flags.
+An available list with a count of zero means Smappee returned an empty list.
+An unavailable section means the response was missing, skipped or unusable.
+Matching `hardware_alias` values link entries with the same serial within
+that report. The inventory omits serial values, user labels and raw payloads.
+The site also reports a recognised gateway type when available.
+
+To investigate frequent commands, compare `data.dashboard.request_stats.smart_device_writes`
+with `data.stations[].smart_device_writes`. The counters cover smart device
+actions and property updates since the Dashboard client started. They count
+a command once across authentication retries. Repeats and mean intervals
+compare consecutive commands to the same device. The counters cannot
+identify which automation initiated a command.
+
+Each connector's `charging_schedules` summarises group settings, schedule
+counts and upcoming flags without departure times or days. `session_tracking`
+shows the phase used by the integration, conflicting signals and the
+station's active session polling interval when running. The update leaves
+charging behaviour and refresh intervals unchanged.
+
 ### Home battery measurements
 
 Smappee measurements configured as `STORAGE` automatically add battery sensors to

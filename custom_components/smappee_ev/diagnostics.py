@@ -24,11 +24,13 @@ from .const import DASHBOARD_REFRESH_AFTER_WRITE_DELAY, DASHBOARD_REFRESH_INTERV
 from .coordinators.power import mqtt_channel_topic
 from .device_diagnostics import (
     async_device_inventory,
+    gateway_type,
     module_inventory,
     phase_field_status,
     phase_settings,
     site_devices,
 )
+from .helpers import charging_session_phase
 from .models.mqtt_diagnostics import (
     LedUpdateDiagnostic,
     MqttRouteDiagnosticTarget,
@@ -40,7 +42,13 @@ from .models.runtime_data import (
     SmappeeEvConfigEntry,
     SmappeeStationRuntime,
 )
-from .models.state import HighLevelConfigMap, IntegrationData, StationState
+from .models.state import (
+    ChargingSchedule,
+    ConnectorState,
+    HighLevelConfigMap,
+    IntegrationData,
+    StationState,
+)
 from .mqtt_setup import mqtt_routing_diagnostics
 
 REDACT_KEYS = {
@@ -452,6 +460,60 @@ def _mqtt_info(
     }
 
 
+def _schedule_summary(
+    schedules: list[ChargingSchedule] | None, enabled: bool | None
+) -> dict[str, Any]:
+    """Distinguish unknown, disabled and empty groups without publishing routines."""
+    if not isinstance(schedules, list):
+        return {"available": False, "enabled": enabled}
+    return {
+        "available": True,
+        "enabled": enabled,
+        "schedule_count": len(schedules),
+        "enabled_schedule_count": sum(row.active is True for row in schedules),
+        "upcoming_schedule_present": any(row.upcoming is True for row in schedules),
+    }
+
+
+def _connector_tracking(conn: ConnectorState | None, coord: object) -> dict[str, Any]:
+    """Explain how session signals are interpreted without changing the refresh loop."""
+    if not isinstance(conn, ConnectorState):
+        return {}
+    signals = (conn.session_state, conn.status_current, conn.session_cause)
+    phases = {charging_session_phase(signal, None, None) for signal in signals}
+    interval = getattr(coord, "_session_active_loop_interval", None)
+    return {
+        "charging_schedules": {
+            "standard": _schedule_summary(
+                conn.standard_charging_schedules, conn.standard_schedules_enabled
+            ),
+            "smart": _schedule_summary(conn.charging_schedules, conn.smart_schedules_enabled),
+        },
+        "session_tracking": {
+            "effective_session_phase": charging_session_phase(*signals),
+            "conflicting_state_signals": len(phases - {None}) > 1,
+            "station_poll_interval_s": interval if type(interval) is int else None,
+        },
+    }
+
+
+def _station_writes(
+    runtime: RuntimeData | None, bucket: SmappeeStationRuntime
+) -> dict[str, Any] | None:
+    """Match the same location and device pair used by the Dashboard handles."""
+    dashboard = (runtime.dashboard or runtime.api) if runtime else None
+    stats = getattr(dashboard, "request_stats", None)
+    if not isinstance(stats, DashboardRequestStats):
+        return None
+    clients = [bucket.station_client, *(c.connector_client for c in bucket.connectors.values())]
+    devices = {
+        (str(client.service_location_id), str(client.dashboard_device_id))
+        for client in clients
+        if getattr(client, "dashboard_device_id", None)
+    }
+    return stats.write_summary(devices)
+
+
 def _request_stats_info(stats: object, now: float) -> dict[str, Any] | None:
     """Return Dashboard request volume per endpoint since the client was created."""
     if not isinstance(stats, DashboardRequestStats):
@@ -463,6 +525,8 @@ def _request_stats_info(stats: object, now: float) -> dict[str, Any] | None:
         "requests_total": total,
         "requests_per_hour": round(total * 3600 / window_s, 1) if window_s >= 60 else None,
         "rate_limited": stats.rate_limited,
+        "auth_retries": stats.auth_retries,
+        "smart_device_writes": stats.write_summary(),
         "requests_by_endpoint": dict(
             sorted(stats.requests_by_endpoint.items(), key=lambda item: (-item[1], item[0]))
         ),
@@ -1115,7 +1179,8 @@ async def async_get_config_entry_diagnostics(
 
     out: dict[str, Any] = {}
     rt: RuntimeData | None = getattr(entry, "runtime_data", None)
-    inventory = await async_device_inventory(rt)
+    hardware_aliases: dict[str, str] = {}
+    inventory = await async_device_inventory(rt, hardware_aliases)
     # Reference point for every *_age_s field and the epoch *_rx fields.
     now = time.time()
 
@@ -1203,6 +1268,7 @@ async def async_get_config_entry_diagnostics(
                 "name_present": site.site_name is not None,
                 "uuid": _obfuscate(site.site_uuid),
                 "serial": _obfuscate(site.gateway_serial),
+                "gateway_type": gateway_type(site.gateway_type),
                 "control_location_ids": [
                     _obfuscate(v) for v in _safe_sorted(site.control_location_ids)
                 ],
@@ -1253,7 +1319,8 @@ async def async_get_config_entry_diagnostics(
                     "connectivity": _station_connectivity_info(coord, st, now),
                     "phase_settings": phase_settings(details),
                     "phase_fields_omitted": phase_field_status(details),
-                    "modules": module_inventory(details),
+                    "modules": module_inventory(details, hardware_aliases),
+                    "smart_device_writes": _station_writes(rt, bucket),
                     "led_routing": {
                         "registered_led_count": len(bucket.led_devices),
                         "led_uuid_count": sum(
@@ -1272,6 +1339,8 @@ async def async_get_config_entry_diagnostics(
                 connectors_out.append(
                     {
                         "site_alias": site_alias,
+                        "station_alias": station_aliases[st_uuid],
+                        **_connector_tracking(cstate, coord),
                         "service_location_id": _obfuscate(site_id),
                         "station_uuid": _obfuscate(st_uuid),
                         "connector_uuid": _obfuscate(cuuid),

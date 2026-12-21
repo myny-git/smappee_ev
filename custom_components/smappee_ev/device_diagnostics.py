@@ -11,25 +11,34 @@ from aiohttp import ClientError
 from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from .api.dashboard_client import SmappeeDashboardClient
-from .api.errors import SmappeeError, SmappeeMaintenanceError, SmappeeRateLimitError
+from .api.errors import (
+    SmappeeAuthorizationError,
+    SmappeeError,
+    SmappeeMaintenanceError,
+    SmappeeRateLimitError,
+)
 from .models.runtime_data import RuntimeData, RuntimeMode, SmappeeSiteRuntime
 
-# Never export a whole device, an action argument, a property value or a topic.
+# Export only recognised capabilities and states, never action arguments or topics.
 _CATEGORY = re.compile(r"[A-Z][A-Z_]{0,62}")
 _SPEC = re.compile(r"etc\.smart\.device\.type\.[a-zA-Z0-9_.-]{1,100}")
 _ACTION = re.compile(
+    r"on|off|set(?:PercentageLimit|CurrentLimit|MinCurrent|MaxCurrent|Availability|ChargingPhases|ChargingStrategy|OptimizationStrategy|ChargingProfile|LedBrightness|MinSurplusPercentage)|"
     r"(?:set|toggle|turn|switch|activate|deactivate|open|close|start|pause|stop|pulse|reset|enable|disable|trigger|restart|lock|unlock)"
     r"(?:_?(?:output|relay|channel|switch|charging|power|brightness))?(?:_?(?:on|off|state|mode|status|pulse|[0-9]{1,2}))?",
     re.IGNORECASE | re.ASCII,
 )
 _PROPERTY = re.compile(
+    r"percentageLimit|chargingState|chargingMode|mode|currentLimit|connectionStatus|"
     r"(?:output|relay|channel|switch|power|onOff|state|status|brightness|enabled|available|reachable|online|duration|value|pulse|index)(?:State|Status|Number|Index|Mode|Value|Duration|[0-9]{1,2})?"
 )
 _PHASE = re.compile(
     r"(?:AUTO(?:MATIC)?|DEFAULT|UNKNOWN|NONE|STAR|DELTA|[ABC]|L[123](?:[,_ ]?L[123]){0,2}"
     r"|(?:SINGLE|ONE|TWO|THREE|MONO|TRI|[123])(?:[_-]?(?:P|PHASES?))?"
     r"(?:[X_](?:230|400)V?)?(?:[+_]N|_WITH_NEUTRAL|_WITHOUT_NEUTRAL)?"
-    r"|PHASE_?[123ABC]|3N_?400V?)"
+    r"|PHASE_?[123ABC](?:[,_+ ]?PHASE_?[123ABC]){0,2}|3N_?400V?"
+    r"|(?:SINGLE|ONE|TWO|THREE|MONO|TRI|[123])[_-]?PHASES?[_-]?(?:WITH_?|WITHOUT_?)?N(?:EUTRAL)?"
+    r"|[123]X(?:230|400)V?(?:[+_]N)?|(?:SINGLE|THREE)[_-]?PHASE[_-]?(?:230|400)V?)"
 )
 _MODULE_TYPE = re.compile(
     r"[A-Z][A-Z_]{0,62}|(?i:(?:AC|DC)?(?:LED|CHARGING|POWER|OUTPUT|INPUT|RELAY|METER)"
@@ -41,7 +50,16 @@ _POSITION = re.compile(
     r"(?:left|right|top|bottom|front|back|LED|connector|output|input|module)(?:[ _-]?[0-9]{1,2})?)",
     re.IGNORECASE | re.ASCII,
 )
-_VERSION = re.compile(r"[vV]?[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}(?:[-+][0-9]{1,6})?")
+_VERSION = re.compile(r"(?:[vV]|EC )?[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}(?:[-+][0-9]{1,6})?")
+_GATEWAY = re.compile(
+    r"(?:SMAPPEE[ _-]?)?(?:GENIUS(?:[ _-]?FLEX)?|(?:ETHERNET[ _-]?)?CONNECT|INFINITY|WIFI[ _-]?CONNECT|SOLAR|ENERGY)",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def gateway_type(value: object) -> str | None:
+    """Keep only recognised models from the site, independent of charger modules."""
+    return value if isinstance(value, str) and _GATEWAY.fullmatch(value) else None
 
 
 def _rows(value: object) -> list[dict[str, Any]]:
@@ -61,7 +79,18 @@ def _phase_value(value: object) -> object:
     if isinstance(value, dict):
         return {
             key: filtered
-            for key in ("supported", "enabled", "phases", "value", "phaseType", "type", "selected")
+            for key in (
+                "supported",
+                "enabled",
+                "phases",
+                "value",
+                "phaseType",
+                "type",
+                "selected",
+                "numberOfPhases",
+                "phaseCount",
+                "hasNeutral",
+            )
             if (filtered := _phase_value(value.get(key))) is not None
         } or None
     return None
@@ -118,6 +147,22 @@ def _codes(items: list[dict[str, Any]], *, actions: bool = False) -> list[str]:
     return sorted({code for item in items if (code := _code(item, action=actions))})
 
 
+def _action_rows(source: dict[str, Any]) -> list[dict[str, Any]]:
+    """Accept technical action codes as strings, schema rows or keyed actions."""
+    result: list[dict[str, Any]] = []
+    for key in ("actions", "availableActions"):
+        actions = source.get(key)
+        if isinstance(actions, dict):
+            actions = list(actions)
+        if isinstance(actions, list):
+            result.extend(
+                {"name": a} if isinstance(a, str) else a
+                for a in actions
+                if isinstance(a, str | dict)
+            )
+    return result
+
+
 def _device_summary(device: dict[str, Any]) -> dict[str, Any]:
     kind = device.get("type")
     schema = kind if isinstance(kind, dict) else {}
@@ -136,11 +181,18 @@ def _device_summary(device: dict[str, Any]) -> dict[str, Any]:
     if isinstance(type_name, str) and _SPEC.fullmatch(type_name):
         summary["type_spec"] = type_name
     for key in ("properties", "configurationProperties", "actions"):
-        items = _rows(device.get(key)) + _rows(schema.get(key))
+        items = (
+            _action_rows(device) + _action_rows(schema)
+            if key == "actions"
+            else _rows(device.get(key)) + _rows(schema.get(key))
+        )
         summary[key] = _codes(items, actions=key == "actions")
         if items:
             summary[f"{key}_entry_count"] = len(items)
         if key == "actions":
+            summary["actions_filtered_count"] = sum(
+                _code(item, action=True) is None for item in items
+            )
             parameters = {
                 action: _codes(_rows(item.get("parameterSpecs")))
                 for item in items
@@ -151,6 +203,13 @@ def _device_summary(device: dict[str, Any]) -> dict[str, Any]:
     for key in ("online", "available"):
         if isinstance(device.get(key), bool):
             summary[key] = device[key]
+    summary.update(_output_info(device, schema))
+    return summary
+
+
+def _output_info(device: dict[str, Any], schema: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Keep output counts, never names or arbitrary nested settings."""
+    summary: dict[str, Any] = {}
     module = device.get("outputModule")
     if isinstance(module, dict):
         summary["output_module_present"] = True
@@ -165,15 +224,26 @@ def _device_summary(device: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
-def module_inventory(details: object) -> dict[str, Any]:
+def module_inventory(details: object, aliases: dict[str, str] | None = None) -> dict[str, Any]:
     """Describe station hardware without exporting serial numbers or custom labels."""
     modules = details.get("modules") if isinstance(details, dict) else None
     if not isinstance(modules, list):
         return {"available": False}
-    return {"available": True, **_module_list(modules, depth=0)}
+    return {
+        "available": True,
+        **_module_list(modules, depth=0, aliases=aliases if aliases is not None else {}),
+    }
 
 
-def _module_list(modules: list[Any], *, depth: int) -> dict[str, Any]:
+def _hardware_alias(item: dict[str, Any], serial: object, aliases: dict[str, str]) -> None:
+    """Correlate the same serial within one export, without a persistent fingerprint."""
+    if isinstance(serial, str | int) and not isinstance(serial, bool) and str(serial).strip():
+        item["hardware_alias"] = aliases.setdefault(
+            str(serial).strip(), f"hardware_{len(aliases) + 1}"
+        )
+
+
+def _module_list(modules: list[Any], *, depth: int, aliases: dict[str, str]) -> dict[str, Any]:
     """Keep array indices so entries can be compared with Dashboard field paths."""
     items = []
     for index, module in enumerate(modules):
@@ -185,7 +255,15 @@ def _module_list(modules: list[Any], *, depth: int) -> dict[str, Any]:
                 key for key in ("id", "uuid", "serialNumber") if module.get(key) is not None
             ],
         }
-        for key in ("active", "supportsDynamicInstallation"):
+        _hardware_alias(item, module.get("serialNumber"), aliases)
+        item.update(_output_info(module))
+        for key in (
+            "active",
+            "supportsDynamicInstallation",
+            "supportsFirmwarePackages",
+            "supportsMID",
+            "replacementAllowed",
+        ):
             if isinstance(module.get(key), bool):
                 item[key] = module[key]
         for key in ("position", "midBusAddress"):
@@ -215,7 +293,7 @@ def _module_list(modules: list[Any], *, depth: int) -> dict[str, Any]:
         children = module.get("childModules")
         if isinstance(children, list):
             item["childModules"] = (
-                _module_list(children, depth=depth + 1)
+                _module_list(children, depth=depth + 1, aliases=aliases)
                 if depth < 4
                 else {"count": len(children), "truncated": bool(children)}
             )
@@ -232,8 +310,77 @@ def _locations(site: SmappeeSiteRuntime) -> list[int]:
     )
 
 
-async def async_device_inventory(runtime: RuntimeData | None) -> dict[int, dict[str, Any]]:
-    """Read each distinct location once per download, never during MQTT-only operation."""
+def _node_summary(node: dict[str, Any], aliases: dict[str, str]) -> dict[str, Any]:
+    """Describe potential outputs without assuming their schema or ability to switch."""
+    summary = _device_summary(node)
+    device = node.get("device")
+    serial = node.get("serialNumber") or node.get("deviceSerialNumber")
+    if isinstance(device, dict):
+        serial = serial or device.get("serialNumber")
+        summary["device"] = _device_summary(device)
+    _hardware_alias(summary, serial, aliases)
+    known_fields = (
+        "id uuid name type nodeType deviceType category serialNumber deviceSerialNumber "
+        "deviceId deviceUUID controllableNodeId smartDeviceId device smartDevice module "
+        "outputModule channel relay output outputs index outputIndex outputNumber properties "
+        "configurationProperties actions availableActions onAction offAction state status value "
+        "on isOn active enabled connected online available connectionStatus stateUpdateChannel "
+        "stateUpdateTopic controlChannel nodeId numberOfOutputs onOff switchState relayState"
+    ).split()
+    summary["fields_present"] = [key for key in known_fields if key in node]
+    summary["other_field_count"] = len(node) - len(summary["fields_present"])
+    for key in (
+        "on",
+        "isOn",
+        "active",
+        "enabled",
+        "connected",
+        "connectionStatus",
+        "state",
+        "status",
+        "value",
+        "onOff",
+        "switchState",
+        "relayState",
+    ):
+        value = node.get(key)
+        if isinstance(value, bool) or (
+            isinstance(value, str)
+            and value.upper()
+            in {
+                "ON",
+                "OFF",
+                "OPEN",
+                "CLOSED",
+                "CONNECTED",
+                "DISCONNECTED",
+                "ONLINE",
+                "OFFLINE",
+                "UNKNOWN",
+            }
+        ):
+            summary[key] = value
+    for key in ("nodeType", "deviceType", "type"):
+        code = node.get(key)
+        if isinstance(code, str) and re.fullmatch(
+            r"(?i)(?:digital[_-]?)?(?:output[_-]?(?:module)?|relay|channel|switch|on[_-]?off|controllable[_-]?node)",
+            code,
+        ):
+            summary[key] = code
+    for key in ("output", "outputIndex", "outputNumber", "index", "channel", "relay"):
+        value = node.get(key)
+        if type(value) is int and 0 <= value <= 255:
+            summary[key] = value
+    device = node.get("smartDevice")
+    if isinstance(device, dict):
+        summary["smartDevice"] = _device_summary(device)
+    return summary
+
+
+async def async_device_inventory(
+    runtime: RuntimeData | None, aliases: dict[str, str] | None = None
+) -> dict[int, dict[str, Any]]:
+    """Read three sources per distinct location, only for a diagnostics download."""
     if not runtime or runtime.mode != RuntimeMode.NORMAL or runtime.stopping:
         return {}
     if runtime.recovery.status not in ("inactive", "recovered"):
@@ -245,21 +392,58 @@ async def async_device_inventory(runtime: RuntimeData | None) -> dict[int, dict[
     ):
         return {}
     inventory: dict[int, dict[str, Any]] = {}
+    if aliases is None:
+        aliases = {}
     locations = dict.fromkeys(sid for site in runtime.sites.values() for sid in _locations(site))
-    # Bound total diagnostic latency. A failing location must not lose the rest of the report.
+    sources = (
+        ("smart_devices", client.async_get_smart_devices),
+        ("controllable_nodes", client.async_get_controllable_nodes),
+        ("hardware_devices", client.async_get_location_devices),
+    )
+    # Keep successful sources when another endpoint times out or is unavailable.
     with suppress(TimeoutError):
         async with asyncio.timeout(8):
             for sid in locations:
-                try:
-                    async with asyncio.timeout(3):
-                        devices = await client.async_get_smart_devices(sid)
-                except ConfigEntryAuthFailed, SmappeeMaintenanceError, SmappeeRateLimitError:
-                    break
-                except SmappeeError, TimeoutError, ClientError, RuntimeError:
-                    continue
-                if isinstance(devices, list):
-                    rows = [_device_summary(device) for device in _rows(devices)]
-                    inventory[sid] = {"available": True, "count": len(rows), "devices": rows}
+                for source, fetch in sources:
+                    if (
+                        runtime.stopping
+                        or runtime.mode != RuntimeMode.NORMAL
+                        or getattr(client, "monitoring_only", False) is True
+                        or runtime.recovery.status not in ("inactive", "recovered")
+                    ):
+                        return inventory
+                    try:
+                        async with asyncio.timeout(3):
+                            devices = await fetch(sid)
+                    except (
+                        ConfigEntryAuthFailed,
+                        SmappeeAuthorizationError,
+                        SmappeeMaintenanceError,
+                        SmappeeRateLimitError,
+                    ):
+                        return inventory
+                    except SmappeeError, TimeoutError, ClientError, RuntimeError:
+                        continue
+                    if not isinstance(devices, list):
+                        continue
+                    rows = _rows(devices)
+                    if devices and not rows:
+                        continue
+                    result = inventory.setdefault(sid, {"available": False})
+                    if source == "smart_devices":
+                        result.update(
+                            available=True,
+                            count=len(rows),
+                            devices=[_device_summary(row) for row in rows],
+                        )
+                    elif source == "hardware_devices":
+                        result[source] = module_inventory({"modules": rows}, aliases)
+                    else:
+                        result[source] = {
+                            "available": True,
+                            "count": len(rows),
+                            "items": [_node_summary(row, aliases) for row in rows],
+                        }
     return inventory
 
 
@@ -276,6 +460,8 @@ def site_devices(
             "is_site": sid == site.site_location_id,
             "is_control": sid in site.control_location_ids,
             "is_measurement": sid in site.measurement_location_ids,
+            "hardware_devices": {"available": False},
+            "controllable_nodes": {"available": False},
             **inventory.get(sid, {"available": False}),
         }
         for sid in locations

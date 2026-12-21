@@ -95,9 +95,52 @@ def endpoint_template(method: str, path: str) -> str:
     """Return ``METHOD v10/chargingstations/{}``: the endpoint without ids or query."""
     segments = path.split("?", 1)[0].strip("/").split("/")
     template = "/".join(
-        segment if _LITERAL_PATH_SEGMENT_RE.fullmatch(segment) else "{}" for segment in segments
+        segment
+        if _LITERAL_PATH_SEGMENT_RE.fullmatch(segment)
+        and (
+            index == 0
+            or segments[index - 1]
+            not in {"devices", "actions", "servicelocation", "chargingstations"}
+        )
+        else "{}"
+        for index, segment in enumerate(segments)
     )
     return f"{method.upper()} {template}"
+
+
+_WRITE_NAMES = {
+    "startCharging": "startCharging",
+    "pauseCharging": "pauseCharging",
+    "stopCharging": "stopCharging",
+    "setChargingMode": "setChargingMode",
+    "setPercentageLimit": "setPercentageLimit",
+    LED_BRIGHTNESS_PROPERTY: "setBrightness",
+    "etc.smart.device.type.car.charger.config.min.excesspct": "setMinSurplusPercentage",
+    "etc.smart.device.type.car.charger.config.max.current": "setMaxCurrent",
+}
+
+
+@dataclass
+class _DeviceWrites:
+    """Keep counters and one process-local comparison key per smart device."""
+
+    counts: dict[str, int] = field(default_factory=dict)
+    succeeded: int = 0
+    failed: int = 0
+    repeated: int = 0
+    first: float | None = None
+    last: float | None = None
+    previous: int | None = field(default=None, repr=False)
+
+    def record(self, name: str, payload: object) -> None:
+        key = _WRITE_NAMES.get(name, "other")
+        self.counts[key] = self.counts.get(key, 0) + 1
+        signature = hash((name, repr(payload)))
+        self.repeated += int(self.previous == signature)
+        self.previous = signature
+        self.last = time.monotonic()
+        if self.first is None:
+            self.first = self.last
 
 
 @dataclass
@@ -107,6 +150,42 @@ class DashboardRequestStats:
     started_at: float = field(default_factory=time.time)
     requests_by_endpoint: dict[str, int] = field(default_factory=dict)
     rate_limited: int = 0
+    auth_retries: int = 0
+    _writes: dict[tuple[str, str], _DeviceWrites] = field(default_factory=dict, repr=False)
+
+    def begin_write(
+        self, location: int | str, device: str, name: str, payload: object
+    ) -> _DeviceWrites:
+        """Count logical commands once, even if authentication requires another attempt."""
+        key = (str(location), str(device))
+        writes = self._writes.setdefault(key, _DeviceWrites())
+        writes.record(name, payload)
+        return writes
+
+    def write_summary(self, devices: set[tuple[str, str]] | None = None) -> dict[str, Any]:
+        """Summarise commands without returning device keys, times or arguments."""
+        counts: dict[str, int] = {}
+        succeeded = failed = repeated = intervals = 0
+        elapsed = 0.0
+        for key, writes in self._writes.items():
+            if devices is not None and key not in devices:
+                continue
+            for name, count in writes.counts.items():
+                counts[name] = counts.get(name, 0) + count
+            succeeded += writes.succeeded
+            failed += writes.failed
+            repeated += writes.repeated
+            intervals += sum(writes.counts.values()) - 1
+            if writes.first is not None and writes.last is not None:
+                elapsed += writes.last - writes.first
+        return {
+            "by_operation": counts,
+            "total": sum(counts.values()),
+            "succeeded": succeeded,
+            "failed": failed,
+            "consecutive_repeats": repeated,
+            "mean_device_interval_s": round(elapsed / intervals, 2) if intervals else None,
+        }
 
     def record(self, method: str, path: str) -> None:
         key = endpoint_template(method, path)
@@ -349,6 +428,8 @@ class SmappeeDashboardClient:
         user_agent = await self._async_user_agent()
         failed_token = self._token
         self.request_stats.record(method, path)
+        if not retry_auth:
+            self.request_stats.auth_retries += 1
         try:
             response_context = self._session.request(
                 method,
@@ -439,6 +520,26 @@ class SmappeeDashboardClient:
             "GET", f"v10/chargingstations/{serial}?includeDetails=true", return_json=True
         )
         return data if isinstance(data, dict) else None
+
+    async def async_get_location_devices(
+        self, service_location_id: int | str
+    ) -> DashboardObjectList | None:
+        """Read physical hardware only for a requested diagnostic export."""
+        data = await self._request(
+            "GET", f"v10/servicelocation/{service_location_id}/devices", return_json=True
+        )
+        return data if isinstance(data, list) else None
+
+    async def async_get_controllable_nodes(
+        self, service_location_id: int | str
+    ) -> DashboardObjectList | None:
+        """Read the Dashboard's separate inventory of controllable nodes."""
+        data = await self._request(
+            "GET",
+            f"v10/servicelocation/{service_location_id}/homecontrol/controllablenodes",
+            return_json=True,
+        )
+        return data if isinstance(data, list) else None
 
     async def async_get_smart_devices(
         self, service_location_id: int | str
@@ -575,6 +676,33 @@ class SmappeeDashboardClient:
             )
         )
 
+    async def _write_smart_device(
+        self,
+        service_location_id: int | str,
+        device_id: str,
+        name: str,
+        payload: DashboardObjectList | DashboardObject,
+        *,
+        action: bool,
+    ) -> bool:
+        path = f"v10/servicelocation/{service_location_id}/homecontrol/smart/devices/{device_id}"
+        if action:
+            path += f"/actions/{name}"
+        stats = self.request_stats.begin_write(service_location_id, device_id, name, payload)
+        success = False
+        try:
+            success = bool(
+                await self._request(
+                    "POST" if action else "PATCH", path, json=payload, expected=(200, 201, 204)
+                )
+            )
+            return success
+        finally:
+            if success:
+                stats.succeeded += 1
+            else:
+                stats.failed += 1
+
     async def async_execute_device_action(
         self,
         service_location_id: int | str,
@@ -582,13 +710,8 @@ class SmappeeDashboardClient:
         action_name: str,
         payload: DashboardObjectList,
     ) -> bool:
-        return bool(
-            await self._request(
-                "POST",
-                f"v10/servicelocation/{service_location_id}/homecontrol/smart/devices/{device_id}/actions/{action_name}",
-                json=payload,
-                expected=(200, 201, 204),
-            )
+        return await self._write_smart_device(
+            service_location_id, device_id, action_name, payload, action=True
         )
 
     async def async_update_configuration_property(
@@ -601,13 +724,8 @@ class SmappeeDashboardClient:
         payload = {
             "configurationProperties": [{"spec": {"name": property_name}, "values": [value_dict]}]
         }
-        return bool(
-            await self._request(
-                "PATCH",
-                f"v10/servicelocation/{service_location_id}/homecontrol/smart/devices/{device_id}",
-                json=payload,
-                expected=(200, 201, 204),
-            )
+        return await self._write_smart_device(
+            service_location_id, device_id, property_name, payload, action=False
         )
 
     @staticmethod
