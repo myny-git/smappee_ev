@@ -31,16 +31,18 @@ Feel free to join the Discord channel if you have questions, want to share feedb
 [![Discord][discord-shield]][discord-url]
 </div>
 
-## 2026.12.1 restores Dashboard access and adds smart charging schedules
+## What's new in 2026.12.2
 
-Smappee has updated its Dashboard API. Update the integration and
-restart Home Assistant. Existing installations with valid credentials should
-reconnect automatically. If prompted, sign in again using the existing entry.
+**Requires Home Assistant 2026.11 or newer.** Update Home Assistant first
+if you still use 2026.10. After updating Smappee EV, restart Home Assistant.
 
-The new **Smart charging schedule** sensor shows the next scheduled departure
-for each connector. Its attributes list all schedules and charging targets.
-Create and edit schedules in the Smappee app.
-See the [changelog](CHANGELOG.md) for details.
+- Control [Smappee Output Module](#smappee-output-module) switches and
+  follow changes made in the Smappee app.
+- Monitor power and energy for individual appliances with [CT submeters](#ct-submeters).
+- View [Standard charging windows and Smart departures](#charging-schedules)
+  and check which schedule groups are enabled for each connector.
+
+See the [changelog](CHANGELOG.md) for site limits, LED updates and diagnostics.
 
 ## Breaking changes in the 2026.12.x version
 
@@ -100,10 +102,12 @@ number platform setup, preserving entity IDs and user customizations. If duplica
 entries already exist, they are retained and a warning is logged; they are not
 automatically deleted.
 
-### Charging schedules (2026.12.2-beta.3)
+### Charging schedules
 
-Each connector has four read-only schedule entities. Manage schedules in the
-Smappee app.
+Each connector has four **read-only** schedule entities. The Smappee web
+dashboard doesn't offer schedule controls. Use the Smappee app to create,
+edit, enable, disable or delete Standard and Smart schedules and to change
+charging targets.
 
 - **Standard charging schedule** shows the start time of the window Smappee
   marks as upcoming. The state is unknown when the group is disabled or no
@@ -123,7 +127,7 @@ the optimisation target in MQTT charging state messages can trigger an
 earlier read for the affected connector. Edits to times alone may only
 appear after the regular refresh.
 
-### CT submeters (2026.12.2-beta.1)
+### CT submeters
 
 Smappee EV automatically adds a device under the site for each non-charger
 `APPLIANCE` with supported MQTT measurements. The device uses the name configured
@@ -156,7 +160,7 @@ If `available` is false, wait for Dashboard discovery to complete and download
 the report again. A count of zero in `unmapped_measurements` with `available`
 true means that discovery recognised all listed measurement types.
 
-### Site limits and diagnostics (2026.12.2-beta.2)
+### Site limits and diagnostics
 
 The maximum quarter-hour peak setting for capacity protection now goes up
 to **25 kW**. The overload protection setting goes up to **80 A**. Updating
@@ -184,7 +188,7 @@ The inventory adds no periodic polling and skips these requests in MQTT-only mod
   The normal Dashboard refresh interval is 30 minutes. A Dashboard write from
   Home Assistant can trigger an additional refresh after two minutes.
 
-### LED updates and station modules (2026.12.2-beta.3)
+### LED updates and station modules
 
 At setup, the integration matches each station's LED device ID to the UUID in
 the Dashboard smart device list for its control location. An MQTT brightness
@@ -205,7 +209,7 @@ capabilities and which identifier fields were present. It omits identifier
 values and custom labels. `phase_fields_omitted` distinguishes null values
 from unrecognised values. Manual phase switching remains unavailable.
 
-### Smappee Output Module (2026.12.2-beta.6)
+### Smappee Output Module
 
 In normal Dashboard mode the integration reads the parent site's hardware
 inventory at setup. Each active Output Module with supported controls appears
@@ -227,6 +231,11 @@ by reading the state.
 A rejected command gets one readback and an error. Confirmation never resends
 the command. A new request for the same output replaces the pending check.
 Other switches remain usable while confirmation is pending.
+
+Switching in both directions was tested with an Output Module running
+firmware 1.28. If the Smappee web dashboard or app still shows the previous
+setting after a change in Home Assistant, refresh the page or reopen the app
+before sending another command.
 
 Sites with enabled output switches refresh every 60 seconds. A message on
 the configured module topic or any subtopic also requests a Dashboard read.
@@ -255,16 +264,12 @@ never confirms a command.
   An accepted PUT alone does not confirm the physical relay position.
 - `output_modules.last_successful_read_age_s` is the age of the current states.
   `states_expired` shows whether they are too old to use.
-- `output_modules.mqtt` reports registration, broker subscription status
-  and message metadata, including non-JSON messages.
-- During the first ten minutes after setup, a separate read-only MQTT client
-  observes the parent location of sites with supported outputs. It never
-  publishes or triggers updates. `output_modules.search` reports its status
-  and up to 50 anonymised topics. `truncated` indicates additional topics.
-  The report omits MQTT values, credentials, device IDs and custom names.
-  Only recognised protocol fields and topic segments are retained.
+- `output_modules.mqtt` reports registration, subscription status, message
+  count and the last message's metadata for each module. All switches on a
+  module share one subscription on the existing MQTT connection. The report
+  omits payload values, credentials, device IDs and custom names.
 
-### Hardware and command diagnostics (2026.12.2-beta.4)
+### Hardware and command diagnostics
 
 In normal mode, downloading diagnostics also reads `/devices` and
 `/homecontrol/controllablenodes` once per distinct location. The export

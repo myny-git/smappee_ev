@@ -25,7 +25,7 @@ from ..const import (
     MQTT_TRACKING_TYPE_RT_VALUES,
 )
 from ..helpers import anonymize_uuid
-from .output_mqtt import OutputSubscription, TopicSearch, topic_shape
+from .output_mqtt import OutputSubscription, topic_shape
 
 _LOGGER = logging.getLogger(__name__)
 _TOPIC_SECRET_RE = re.compile(r"(servicelocation/)([^/]+)(/)")
@@ -182,15 +182,6 @@ class SmappeeMqtt:
             self._output_tasks.add(task)
             task.add_done_callback(self._output_tasks.discard)
         return True
-
-    def covers_site(self, location: str) -> bool:
-        return location in self._slus and bool(re.fullmatch(r"[^/#+]+", location))
-
-    async def async_search_outputs(
-        self, location: str, search: TopicSearch, deadline: float
-    ) -> None:
-        """Use the matching site's credentials on a separate, passive connection."""
-        await search.run(location, self._mqtt_username, self._mqtt_password, deadline)
 
     def _dispatch_output(self, topic: str, raw: str) -> bool:
         base = "/".join(topic.split("/", 4)[:4])

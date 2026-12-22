@@ -19,6 +19,7 @@ from uuid import uuid4
 from aiomqtt import Client, MqttError
 
 from custom_components.smappee_ev.api import mqtt_gateway
+from custom_components.smappee_ev.api.output_mqtt import OutputSubscription
 
 BROKER_IMAGE = "mirror.gcr.io/eclipse-mosquitto:2.0.22"
 POWER_TOPIC = "servicelocation/test-site/power"
@@ -26,6 +27,7 @@ STATE_TOPIC = (
     "servicelocation/test-site/etc/carcharger/acchargingcontroller/v1/devices/test-connector/state"
 )
 TRACKING_TOPIC = "servicelocation/test-site/tracking"
+OUTPUT_TOPIC = "servicelocation/test-site/outputmodule/unit_A"
 
 
 class TestMqttTransport(unittest.IsolatedAsyncioTestCase):
@@ -153,6 +155,13 @@ class TestMqttTransport(unittest.IsolatedAsyncioTestCase):
             on_properties=self._on_properties,
             on_connection_change=self._on_connection,
         )
+        updated = asyncio.Event()
+        output = OutputSubscription(updated.set)
+        self.assertTrue(
+            self.gateway.register_output_topic(
+                "unit_A", {"protocol": "MQTT", "name": OUTPUT_TOPIC}, output
+            )
+        )
         async with Client("127.0.0.1", port=self.port) as publisher:
             # Retained data published before startup proves the subscription.
             await publisher.publish(POWER_TOPIC, '{"power":0}', qos=1, retain=True)
@@ -162,6 +171,13 @@ class TestMqttTransport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self._receive(), (POWER_TOPIC, {"power": 0}))
             tracking = await asyncio.wait_for(anext(publisher.messages), 15)
             self.assertEqual(json.loads(bytes(tracking.payload))["value"], "ON")
+
+            # The module wildcard also covers non-JSON updates on its base topic.
+            await publisher.publish(OUTPUT_TOPIC, "changed", qos=1)
+            await asyncio.wait_for(updated.wait(), 15)
+            self.assertEqual(output.subscription, "accepted")
+            self.assertIs(output.stats.last_json, False)
+            updated.clear()
 
             # Invalid JSON is ignored; an empty object reaches the application,
             # whose measurement-level validation is covered by the unit suite.
@@ -195,6 +211,10 @@ class TestMqttTransport(unittest.IsolatedAsyncioTestCase):
             # Retain also covers the brief gap before re-subscription completes.
             await publisher.publish(POWER_TOPIC, '{"power":3200}', qos=1, retain=True)
             self.assertEqual(await self._receive(), (POWER_TOPIC, {"power": 3200}))
+            await publisher.publish(OUTPUT_TOPIC + "/state", '{"current":true}', qos=1, retain=True)
+            await asyncio.wait_for(updated.wait(), 15)
+            self.assertIs(output.stats.last_json, True)
+            self.assertEqual(output.stats.last_fields, ("current",))
 
         # Shutdown must interrupt reconnect backoff and leave no background task.
         await self._docker("stop", "--time", "1", self.container)

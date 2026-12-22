@@ -1,22 +1,17 @@
-"""Read-only, bounded MQTT observations for Output Module diagnostics."""
+"""Module-scoped MQTT subscriptions and anonymised message statistics."""
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 import json
-import ssl
 import time
 from typing import Any
-from uuid import uuid4
 
 from aiomqtt import Client
 
-from ..const import MQTT_HOST, MQTT_PORT_TLS, MQTT_QOS_AT_LEAST_ONCE
+from ..const import MQTT_QOS_AT_LEAST_ONCE
 
-SEARCH_SECONDS = 600
-_MAX_TOPICS = 50
 # Only retain protocol vocabulary. Unknown keys can be user names or identifiers.
 _FIELDS = frozenset(
     "id controls controlId configuration configurations configurationId channels channelStates "
@@ -106,79 +101,3 @@ class OutputSubscription:
             "subscription": self.subscription,
             **asdict(self.stats),
         }
-
-
-@dataclass
-class TopicSearch:
-    """An isolated site subscription with a fixed deadline and no publishing."""
-
-    status: str = "not_started"
-    subscription: str = "unknown"
-    stats: MessageStats = field(default_factory=MessageStats)
-    topics: dict[int, MessageStats] = field(default_factory=dict)
-    truncated: bool = False
-
-    def observe(self, topic: str, raw: str) -> None:
-        self.stats.observe(topic, raw)
-        # Process-local hashes distinguish topics with identical redacted shapes.
-        key = hash(topic)
-        if key not in self.topics and len(self.topics) >= _MAX_TOPICS:
-            self.truncated = True
-            return
-        self.topics[key] = MessageStats(
-            received=self.topics[key].received + 1 if key in self.topics else 1,
-            last_received=self.stats.last_received,
-            last_json=self.stats.last_json,
-            last_fields=self.stats.last_fields,
-            last_topic=self.stats.last_topic,
-        )
-
-    def diagnostics(self) -> dict[str, Any]:
-        return {
-            "status": self.status,
-            "subscription": self.subscription,
-            **asdict(self.stats),
-            "truncated": self.truncated,
-            "topics": [asdict(item) for item in self.topics.values()],
-        }
-
-    async def run(
-        self, location: str, username: str | None, password: str | None, deadline: float
-    ) -> None:
-        self.status = "running"
-        timer = asyncio.timeout_at(deadline)
-        try:
-            async with timer:
-                context = await asyncio.to_thread(ssl.create_default_context)
-                async with Client(
-                    hostname=MQTT_HOST,
-                    port=MQTT_PORT_TLS,
-                    username=username,
-                    password=password,
-                    identifier=f"om-{uuid4().hex[:20]}",
-                    tls_context=context,
-                    clean_session=True,
-                ) as client:
-                    base = f"servicelocation/{location}/"
-                    self.subscription = await subscribe(client, base + "#")
-                    if self.subscription != "accepted":
-                        self.status = "failed"
-                        return
-                    async for msg in client.messages:
-                        topic = str(msg.topic)
-                        if topic.startswith(base):
-                            self.observe(
-                                topic,
-                                msg.payload.decode("utf-8", "replace"),
-                            )
-            self.status = "failed"  # The stream ended before the deadline.
-        except asyncio.CancelledError:
-            self.status = "stopped"
-            raise
-        except TimeoutError:
-            self.status = (
-                "completed" if timer.expired() and self.subscription == "accepted" else "failed"
-            )
-        except Exception:
-            # Even a connection or TLS failure is local to this temporary observer.
-            self.status = "failed"

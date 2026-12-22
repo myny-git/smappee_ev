@@ -818,10 +818,12 @@ async def test_entry_loaded_through_outage_reload_and_normal_recovery(
         # Dashboard recovery commits the normal runtime through the same reload path.
         prepare.side_effect = None
         prepare.return_value = online
+        online.dashboard.async_get_location_devices = AsyncMock(return_value=[])
         for station in online.sites[1].stations.values():
             station.station_coordinator.async_start_session_tracking = MagicMock()
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
+        online.dashboard.async_get_location_devices.assert_awaited_once_with(1)
         assert entry.state is ConfigEntryState.LOADED
         assert entry.runtime_data.mode is RuntimeMode.NORMAL
         after = {

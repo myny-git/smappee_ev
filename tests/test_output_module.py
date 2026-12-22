@@ -689,37 +689,30 @@ def gateway(entry):
     return gw
 
 
-@pytest.fixture
-def observer(monkeypatch):
-    client = MagicMock()
-    client.__aenter__.return_value = client
-    client.subscribe = AsyncMock(return_value=(1,))
-    client.publish = AsyncMock()
-    client.ready = asyncio.Event()
-
-    async def stream():
-        yield SimpleNamespace(topic="servicelocation/other_site/private", payload=b"private")
-        yield SimpleNamespace(
-            topic="servicelocation/site-uuid/outputmodule/unit_A/private", payload=b"invalid"
-        )
-        yield SimpleNamespace(
-            topic="servicelocation/site-uuid/unknown/secret",
-            payload=b'{"current":true,"secret":"password"}',
-        )
-        client.ready.set()
-        await asyncio.Event().wait()
-
-    client.messages = stream()
-    monkeypatch.setattr(output_mqtt, "Client", MagicMock(return_value=client))
-    monkeypatch.setattr(output_mqtt, "ssl", MagicMock())
-    return client
+async def test_only_module_topics_added_on_connect_and_reconnect(hass, entry, gateway):
+    """Discovery shares the gateway and subscribes once per module across refreshes."""
+    client = AsyncMock()
+    client.subscribe.return_value = (1,)
+    await gateway._subscribe_all(client)
+    original = client.subscribe.await_args_list.copy()
+    entry.runtime_data.dashboard._request.return_value = [module(), module("unit_B")]
+    first, *_ = await setup(hass, entry)
+    await first.coordinator.async_refresh()
+    assert not first.coordinator._tasks
+    expected = [
+        call(f"servicelocation/site-uuid/outputmodule/{serial}/#", qos=1)
+        for serial in ("unit_A", "unit_B")
+    ]
+    for _ in range(2):
+        client.subscribe.reset_mock()
+        await gateway._subscribe_all(client)
+        assert client.subscribe.await_args_list == original + expected
+    await async_shutdown_runtime_resources(entry.runtime_data)
 
 
-async def test_mqtt_refresh_bounded_and_anonymous(hass, entry, gateway, observer):
+async def test_mqtt_refresh_bounded_and_anonymous(hass, entry, gateway):
     a, b = await setup(hass, entry)
     c = a.coordinator
-    async with asyncio.timeout(3):
-        await observer.ready.wait()
     assert c._mqtt_timer is None
     channel = module()["output"]["controls"][0]["updateChannel"]
     topic = channel["name"]
@@ -775,7 +768,7 @@ async def test_mqtt_refresh_bounded_and_anonymous(hass, entry, gateway, observer
     assert sub["last_received"]
     assert sub["last_fields"] == ("<other>", "controls")
     assert sub["last_topic"] == "servicelocation/<location>/outputmodule/<module>/<other>"
-    assert info["search"]["received"] == 2
+    assert "search" not in info
     item = detail["smart_devices"][0]["hardware_devices"]["items"][0]
     assert item["output_count"] == 2
     assert item["output_controls"][0]["is_on"] is True
@@ -802,26 +795,21 @@ async def test_mqtt_refresh_bounded_and_anonymous(hass, entry, gateway, observer
     pending = c._mqtt_timer
     await async_shutdown_runtime_resources(entry.runtime_data)
     assert pending.cancelled()
-    assert c.search.status == "stopped"
-    observer.__aexit__.assert_awaited_once()
 
 
-async def test_late_registration_and_refused_subscription(hass, entry, gateway, observer, delay):
+async def test_late_registration_and_refused_subscription(hass, entry, gateway, delay):
     entry.runtime_data.dashboard._request.side_effect = [TimeoutError(), [module()]]
     client = AsyncMock()
     client.subscribe.return_value = (128,)
     gateway._client = client
-    observer.subscribe.return_value = [SimpleNamespace(value=135)]
     await setup(hass, entry)
     c = entry.runtime_data.sites[42].output_coordinator
     await asyncio.gather(*c._tasks)
-    await asyncio.gather(*c._tasks, *gateway._output_tasks)
+    await asyncio.gather(*gateway._output_tasks)
     client.subscribe.assert_awaited_once_with(
         "servicelocation/site-uuid/outputmodule/unit_A/#", qos=1
     )
     assert c.diagnostics()["mqtt"][0]["subscription"] == "rejected"
-    assert c.search.subscription == "rejected"
-    assert c.search.status == "failed"
     charger = "servicelocation/site-uuid/etc/carcharger/acchargingcontroller/v1/devices/d/state"
     gateway._dispatch_message(charger, {"state": "ok"}, "")
     gateway._on_properties.assert_called_once_with(charger, {"state": "ok"})
@@ -852,50 +840,8 @@ async def test_output_routing_before_json_decode(gateway, monkeypatch):
     gateway._on_properties.assert_not_called()
 
 
-async def test_search_deadline_and_limit(hass, entry, gateway, observer, monkeypatch):
-    clock = asyncio.timeout_at
-    timers = []
-
-    def capture(deadline):
-        timer = clock(deadline)
-        timers.append(timer)
-        return timer
-
-    monkeypatch.setattr(
-        output_mqtt,
-        "asyncio",
-        SimpleNamespace(
-            timeout_at=capture, to_thread=asyncio.to_thread, CancelledError=asyncio.CancelledError
-        ),
-    )
-    start = hass.loop.time()
+async def test_optional_subscription_failures_are_isolated(hass, entry, gateway):
     a, _ = await setup(hass, entry)
-    async with asyncio.timeout(3):
-        await observer.ready.wait()
-    search = a.coordinator.search
-    assert search.status == "running"
-    assert output_mqtt.Client.call_args.kwargs["identifier"] != "normal"
-    observer.subscribe.assert_awaited_once_with("servicelocation/site-uuid/#", qos=1)
-    observer.publish.assert_not_called()
-    for i in range(60):
-        search.observe(f"servicelocation/site-uuid/custom-{i}", '{"output":1}')
-    assert search.stats.received == 62
-    assert len(search.topics) == 50
-    assert search.truncated
-    assert timers[0].when() == pytest.approx(start + 600, abs=0.1, rel=0)
-    timers[0].reschedule(hass.loop.time() - 1)
-    await asyncio.gather(*a.coordinator._tasks)
-    assert search.status == "completed"
-    observer.__aexit__.assert_awaited_once()
-    await a.coordinator.async_refresh()
-    output_mqtt.Client.assert_called_once()
-
-
-async def test_optional_subscription_failures_are_isolated(hass, entry, gateway, observer):
-    observer.__aenter__.side_effect = OSError("unreachable")
-    a, _ = await setup(hass, entry)
-    await asyncio.gather(*a.coordinator._tasks)
-    assert a.coordinator.search.status == "failed"
     sub = a.coordinator.messages["unit_A"]
     client = AsyncMock()
     client.subscribe.side_effect = [None, TimeoutError(), (0,)]

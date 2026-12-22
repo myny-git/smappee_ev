@@ -25,7 +25,7 @@ from .api.errors import (
     SmappeeRateLimitError,
     SmappeeServerError,
 )
-from .api.output_mqtt import SEARCH_SECONDS, OutputSubscription, TopicSearch
+from .api.output_mqtt import OutputSubscription
 from .const import DOMAIN
 from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry
 from .mqtt_setup import iter_mqtt_clients
@@ -120,8 +120,6 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
         self.client = client
         self.runtime = entry.runtime_data
         self.messages: dict[str, OutputSubscription] = {}
-        self.search = TopicSearch()
-        self._search_deadline = hass.loop.time() + SEARCH_SECONDS
         self._mqtt_timer: asyncio.TimerHandle | None = None
         self._last_read: float | None = None
         self._stale = True
@@ -210,8 +208,6 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
         self._last_read = self.hass.loop.time()
         self._stale = False
         self._cancel_stale_timer()
-        if self.enabled and data and self.search.status == "not_started":
-            self._start_search()
         return data
 
     def _read_failed(self, message: str, quick: bool) -> UpdateFailed:
@@ -264,7 +260,6 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
                 }
                 for serial, sub in self.messages.items()
             ],
-            "search": self.search.diagnostics(),
             "commands": [asdict(command) for command in self._history],
         }
 
@@ -291,21 +286,6 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
                 delay = min(delay * 2, 300)
 
         self._background(retry(), "discovery")
-
-    def _start_search(self) -> None:
-        if self.hass.loop.time() >= self._search_deadline:
-            self.search.status = "expired"
-            return
-        location = self.runtime.sites[self.sid].site_uuid
-        for client in iter_mqtt_clients(self.runtime.mqtt.get(self.sid)):
-            if location and client.covers_site(location):
-                self.search.status = "starting"
-                self._background(
-                    client.async_search_outputs(location, self.search, self._search_deadline),
-                    "topic search",
-                )
-                return
-        self.search.status = "unavailable"
 
     def request_mqtt_read(self) -> None:
         """Coalesce bursts. The Dashboard can lag, so each burst also gets a later read."""
