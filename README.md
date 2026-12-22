@@ -205,7 +205,7 @@ capabilities and which identifier fields were present. It omits identifier
 values and custom labels. `phase_fields_omitted` distinguishes null values
 from unrecognised values. Manual phase switching remains unavailable.
 
-### Smappee Output Module (2026.12.2-beta.5)
+### Smappee Output Module (2026.12.2-beta.6)
 
 In normal Dashboard mode the integration reads the parent site's hardware
 inventory at setup. Each active Output Module with supported controls appears
@@ -215,21 +215,54 @@ Smappee. **On** activates the named action, so turning on a control named
 
 The integration uses active controls with exactly one ON and one OFF
 configuration. A channel marked `NONE` can still belong to a valid control.
-Startup and diagnostics never switch outputs. After a command Home Assistant
-reads back the inventory and reports an error if it cannot confirm the
-requested state. Missing or ambiguous states make the switch unavailable.
+Startup and diagnostics never switch outputs. If the first hardware read
+fails, discovery retries after 15 seconds and doubles the delay up to five
+minutes. A successful empty inventory stops discovery. Reload the integration
+after adding new controls in Smappee.
 
-Sites with enabled switches refresh every 30 minutes. For an earlier check
-after a change in Smappee, run `homeassistant.update_entity` on one of the
-switches. Reload the integration to discover new controls or retry a failed
-initial inventory read.
+Each command selects one Dashboard configuration. Home Assistant checks the
+reported state immediately, then waits 1, 2, 4 and 8 seconds between checks
+as needed. A lost response or a server error (HTTP 5xx) can still be confirmed
+by reading the state.
+A rejected command gets one readback and an error. Confirmation never resends
+the command. A new request for the same output replaces the pending check.
+Other switches remain usable while confirmation is pending.
 
-In diagnostics, `hardware_devices.items[].output_controls` lists the active
-flag, binary capability, reported state and presence of an MQTT channel.
-`sites_detail[].output_modules` shows the last inventory read result and
-anonymous MQTT counters. A registered topic means an existing site client
-matched the module's channel. It does not confirm delivery. MQTT messages
-are used only for diagnostics. Switch state always comes from the Dashboard.
+Sites with enabled output switches refresh every 60 seconds. A message on
+the configured module topic or any subtopic also requests a Dashboard read.
+The integration groups messages for one second and reads again ten seconds
+later, because the Dashboard can lag behind the module. It allows at most one
+message-triggered read every ten seconds. Only the Dashboard supplies state.
+Run `homeassistant.update_entity` on a switch to request a manual refresh.
+
+If a Dashboard read fails, switches keep their last known state and remain
+usable for up to three minutes after the last successful read. Home Assistant
+usually retries every 15 seconds during that time. The switches then become
+unavailable until a read succeeds. A retained state can be out of date and
+never confirms a command.
+
+#### Output diagnostics
+
+- Under `smart_devices[].hardware_devices.items[].output_controls`, compare
+  the fresh Dashboard reading (`is_on`) with the integration's current state
+  (`ha_is_on`). Downloading diagnostics does not update the switch.
+- Under `sites_detail[].output_modules.commands`, use the same output aliases
+  to inspect the last ten commands since setup. Each record includes the
+  previous and requested states, PUT result, timed readbacks, confirmation
+  time and final result. `other_changed` marks a change on another control of
+  that module without a matching recent Home Assistant command.
+  `other_commanded` marks a change that such a command explains.
+  An accepted PUT alone does not confirm the physical relay position.
+- `output_modules.last_successful_read_age_s` is the age of the current states.
+  `states_expired` shows whether they are too old to use.
+- `output_modules.mqtt` reports registration, broker subscription status
+  and message metadata, including non-JSON messages.
+- During the first ten minutes after setup, a separate read-only MQTT client
+  observes the parent location of sites with supported outputs. It never
+  publishes or triggers updates. `output_modules.search` reports its status
+  and up to 50 anonymised topics. `truncated` indicates additional topics.
+  The report omits MQTT values, credentials, device IDs and custom names.
+  Only recognised protocol fields and topic segments are retained.
 
 ### Hardware and command diagnostics (2026.12.2-beta.4)
 

@@ -20,6 +20,7 @@ from homeassistant.loader import async_get_integration
 
 from .api.dashboard_client import DashboardRequestStats
 from .api.discovery import measurement_role
+from .api.output_mqtt import topic_shape
 from .const import DASHBOARD_REFRESH_AFTER_WRITE_DELAY, DASHBOARD_REFRESH_INTERVAL
 from .coordinators.power import mqtt_channel_topic
 from .device_diagnostics import (
@@ -106,6 +107,8 @@ def _topic_alias(prefix: str, value: str) -> str:
 
 def _diagnostic_topic(topic: str) -> str:
     """Return a correlatable MQTT topic without retaining identifier fragments."""
+    if "/outputmodule/" in topic:
+        return topic_shape(topic)
     redacted, location_count = _SERVICE_LOCATION_TOPIC_RE.subn(
         lambda match: _topic_alias("location", match.group(0)), topic
     )
@@ -1282,17 +1285,7 @@ async def async_get_config_entry_diagnostics(
                 "mqtt": _mqtt_info(mqtt_obj, sensitive_values),
                 "mqtt_routing": _mqtt_routing_info(routing_states, site),
                 "smart_devices": site_devices(site, inventory),
-                "output_modules": {
-                    "last_read_success": site.output_coordinator.last_update_success,
-                    "mqtt": [
-                        {
-                            "registered": item.registered,
-                            "received": item.count,
-                            "last_fields": list(item.fields),
-                        }
-                        for item in site.output_coordinator.messages.values()
-                    ],
-                }
+                "output_modules": site.output_coordinator.diagnostics()
                 if site.output_coordinator
                 else None,
                 **_meter_diagnostics(site.highlevel_configs),

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
 import logging
 from typing import Any, override
 
@@ -52,6 +53,15 @@ async def async_setup_entry(
     """Set up Smappee EV switches (multi-station)."""
     runtime = config_entry.runtime_data
 
+    def output_switches(outputs: OutputCoordinator) -> list[OutputSwitch]:
+        parent = dr.async_get(hass).async_get_device_by_identifier(
+            site_device_identifier(outputs.sid), config_entry.entry_id
+        )
+        return [OutputSwitch(outputs, key, parent.id if parent else None) for key in outputs.data]
+
+    def discovered(outputs: OutputCoordinator) -> None:
+        async_add_entities(output_switches(outputs), False)
+
     entities: list[SwitchEntity] = []
     for sid, site in (runtime.sites or {}).items():
         sid_int = int(sid)
@@ -64,14 +74,10 @@ async def async_setup_entry(
             outputs = OutputCoordinator(hass, config_entry, sid_int, dashboard)
             site.output_coordinator = outputs
             await outputs.async_refresh()
-            if outputs.last_update_success and outputs.data:
-                parent = dr.async_get(hass).async_get_device_by_identifier(
-                    site_device_identifier(sid_int), config_entry.entry_id
-                )
-                entities.extend(
-                    OutputSwitch(outputs, key, parent.id if parent else None)
-                    for key in outputs.data
-                )
+            if not outputs.last_update_success:
+                outputs.retry_discovery(discovered)
+            elif outputs.data:
+                entities.extend(output_switches(outputs))
         for st_uuid, bucket in site.stations.items():
             coord: SmappeeCoordinator | None = bucket.station_coordinator
             st_client: SmappeeDeviceHandle | None = bucket.station_client
@@ -155,6 +161,15 @@ class OutputSwitch(CoordinatorEntity[OutputCoordinator], SwitchEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_set_state(self.key, False)
+
+    @override
+    async def async_request_call[T](self, coro: Coroutine[Any, Any, T]) -> T:
+        """Only output services bypass the platform semaphore during confirmation.
+
+        The coordinator serializes the actual PUTs. Charger services continue
+        using Entity.async_request_call and the existing PARALLEL_UPDATES limit.
+        """
+        return await coro
 
 
 # ====================================================================================

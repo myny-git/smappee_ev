@@ -7,6 +7,20 @@ Non-stable versions are intentionally omitted.
 References point to the related GitHub issues, pull requests or discussions
 where the bug report, testing notes or design discussion can be found.
 
+## [Unreleased]
+
+### Output Module
+
+- Verify each switch command against the Dashboard and allow time for delayed
+  state changes. A pending check leaves other switches available.
+- Refresh active output switches every minute and on module MQTT messages.
+  Retry discovery automatically after a failed initial inventory read.
+- Keep output switches usable with their last known state for up to three
+  minutes when Dashboard reads fail.
+- Include anonymised command history, switch states and MQTT subscription
+  results in diagnostics. A separate read-only connection observes site topics
+  for the first ten minutes to help identify module updates.
+
 ## [2026.12.1] - 2026-12-15
 
 Smappee has updated its API. This release restores Dashboard sign-in and token

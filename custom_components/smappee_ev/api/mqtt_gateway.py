@@ -25,6 +25,7 @@ from ..const import (
     MQTT_TRACKING_TYPE_RT_VALUES,
 )
 from ..helpers import anonymize_uuid
+from .output_mqtt import OutputSubscription, TopicSearch, topic_shape
 
 _LOGGER = logging.getLogger(__name__)
 _TOPIC_SECRET_RE = re.compile(r"(servicelocation/)([^/]+)(/)")
@@ -51,8 +52,9 @@ def redact_mqtt_topic(topic: str) -> str:
 
         return f"{prefix}{anonymize_uuid(uuid)}{suffix}"
 
-    safe = _DEVICE_TOPIC_SECRET_RE.sub(replacer, _TOPIC_SECRET_RE.sub(replacer, topic))
-    return re.sub(r"/outputmodule/[^/]+", "/outputmodule/<redacted>", safe)
+    if "/outputmodule/" in topic:
+        return topic_shape(topic)
+    return _DEVICE_TOPIC_SECRET_RE.sub(replacer, _TOPIC_SECRET_RE.sub(replacer, topic))
 
 
 def _backoff_after_connection(backoff: float, subscribed_at: float | None) -> float:
@@ -98,7 +100,8 @@ class SmappeeMqtt:
         self._mqtt_password = self._first_spec_attr("password") or service_location_uuid
 
         self._client: Client | None = None
-        self._output_handlers: dict[str, Callable[[object], None]] = {}
+        self._output_handlers: dict[str, OutputSubscription] = {}
+        self._output_tasks: set[asyncio.Task[None]] = set()
         self._stop = asyncio.Event()
         self._start_task: asyncio.Task | None = None
         self._runner_task: asyncio.Task | None = None
@@ -155,12 +158,14 @@ class SmappeeMqtt:
             await asyncio.gather(task)
 
     def register_output_topic(
-        self, serial: str, channel: dict[str, Any], handler: Callable[[object], None]
+        self, serial: str, channel: dict[str, Any], handler: OutputSubscription
     ) -> bool:
-        """Observe only an exact module topic on an existing matching site connection."""
+        """Validate the exact Dashboard base before appending our subscription wildcard."""
         topic = channel.get("name")
         if (
             not isinstance(topic, str)
+            or not re.fullmatch(r"[a-zA-Z0-9_-]+", serial)
+            or not re.fullmatch(r"servicelocation/[^/#+]+/outputmodule/[^/#+]+", topic)
             or channel.get("protocol") != "MQTT"
             or channel.get("userName", self._mqtt_username) != self._mqtt_username
             or channel.get("password", self._mqtt_password) != self._mqtt_password
@@ -170,10 +175,33 @@ class SmappeeMqtt:
         ):
             return False
         self._output_handlers[topic] = handler
+        if self._client is not None and not self._stop.is_set():
+            task = asyncio.create_task(
+                handler.attach(self._client, topic), name="smappee-output-subscribe"
+            )
+            self._output_tasks.add(task)
+            task.add_done_callback(self._output_tasks.discard)
         return True
+
+    def covers_site(self, location: str) -> bool:
+        return location in self._slus and bool(re.fullmatch(r"[^/#+]+", location))
+
+    async def async_search_outputs(
+        self, location: str, search: TopicSearch, deadline: float
+    ) -> None:
+        """Use the matching site's credentials on a separate, passive connection."""
+        await search.run(location, self._mqtt_username, self._mqtt_password, deadline)
+
+    def _dispatch_output(self, topic: str, raw: str) -> bool:
+        base = "/".join(topic.split("/", 4)[:4])
+        if handler := self._output_handlers.get(base):
+            handler.observe(topic, raw)
+            return True
+        return False
 
     async def _subscribe_all(self, client: Client) -> None:
         """(Re)subscribe all topics after connect/reconnect."""
+        outputs = list(self._output_handlers.items())
         topics: list[str] = []
         for spec in self._mqtt_specs:
             topic = self._spec_topic(spec)
@@ -193,11 +221,8 @@ class SmappeeMqtt:
         topics = list(dict.fromkeys(topics))
         for t in topics:
             await client.subscribe(t, qos=MQTT_QOS_AT_LEAST_ONCE)
-        for topic in self._output_handlers.keys() - set(topics):
-            try:
-                await client.subscribe(topic, qos=MQTT_QOS_AT_LEAST_ONCE)
-            except MqttError, TimeoutError:
-                _LOGGER.debug("Output Module MQTT subscription unavailable")
+        for base, handler in outputs:
+            await handler.attach(client, base)
 
     def _notify_conn(self, up: bool) -> None:
         cb = self._on_conn
@@ -254,6 +279,8 @@ class SmappeeMqtt:
     def begin_shutdown(self) -> None:
         """Synchronously request MQTT shutdown from HA stop callbacks."""
         self._stop.set()
+        for subscription in self._output_tasks:
+            subscription.cancel()
         for task in (self._start_task, self._runner_task, self._track_task):
             if task is not None and not task.done():
                 task.cancel()
@@ -269,10 +296,6 @@ class SmappeeMqtt:
 
     def _dispatch_message(self, topic_str: str, payload: Any, payload_raw: str) -> None:
         """Keep module diagnostics separate from charger and heartbeat routing."""
-        if handler := self._output_handlers.get(topic_str):
-            handler(payload)
-            return
-
         if topic_str.endswith(MQTT_HEARTBEAT_TOPIC_SUFFIX):
             self._notify_conn(True)
             try:
@@ -330,6 +353,8 @@ class SmappeeMqtt:
                                 msg.topic.value if hasattr(msg.topic, "value") else str(msg.topic)
                             )
                             payload_raw = self._to_text(msg.payload)
+                            if self._dispatch_output(topic_str, payload_raw):
+                                continue
                             _LOGGER.debug(
                                 "MQTT RX %s (%d bytes)",
                                 redact_mqtt_topic(topic_str),
@@ -428,6 +453,8 @@ class SmappeeMqtt:
     async def stop(self) -> None:
         """Stop loops and disconnect."""
         self.begin_shutdown()
+        if self._output_tasks:
+            await asyncio.gather(*self._output_tasks, return_exceptions=True)
         start_task = self._start_task
         if start_task is not None:
             await self._cancel_and_wait(start_task)

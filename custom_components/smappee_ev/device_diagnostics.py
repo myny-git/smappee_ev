@@ -400,6 +400,25 @@ def _node_summary(node: dict[str, Any], aliases: dict[str, str]) -> dict[str, An
     return summary
 
 
+def _hardware_inventory(
+    runtime: RuntimeData, sid: int, rows: list[dict[str, Any]], aliases: dict[str, str]
+) -> dict[str, Any]:
+    """Pair each fresh Dashboard reading with the coordinator value without refreshing HA."""
+    inventory = module_inventory({"modules": rows}, aliases)
+    site = runtime.sites.get(sid)
+    if not site or not (outputs := site.output_coordinator):
+        return inventory
+    for item in inventory["items"]:
+        module = rows[item["index"]]
+        for control in item.get("output_controls", []):
+            row = module["output"]["controls"][control["index"]]
+            key = (str(module.get("serialNumber")), str(row.get("id")))
+            if outputs.data and key in outputs.data:
+                control["alias"] = outputs.alias(key)
+                control["ha_is_on"] = outputs.state(key)
+    return inventory
+
+
 async def async_device_inventory(
     runtime: RuntimeData | None, aliases: dict[str, str] | None = None
 ) -> dict[int, dict[str, Any]]:
@@ -460,7 +479,7 @@ async def async_device_inventory(
                             devices=[_device_summary(row) for row in rows],
                         )
                     elif source == "hardware_devices":
-                        result[source] = module_inventory({"modules": rows}, aliases)
+                        result[source] = _hardware_inventory(runtime, sid, rows, aliases)
                     else:
                         result[source] = {
                             "available": True,
