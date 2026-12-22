@@ -47,10 +47,11 @@ CONF_STATION_SERIAL: str = "station_serial"
 CONF_DASHBOARD_REFRESH_TOKEN: str = "dashboard_refresh_token"  # noqa: S105
 
 # Base URLs.
-DASHAPI_URL = "https://dashboard.smappee.net/dashapi"
+DASHAPI_URL = "https://dashboard.smappee.net/api/v10"
 DASHBOARD_API_URL = "https://dashboard.smappee.net/api"
 DASHBOARD_REFRESH_INTERVAL: Final = timedelta(minutes=30)
 DASHBOARD_REFRESH_AFTER_WRITE_DELAY: Final = 2 * 60
+LED_BRIGHTNESS_PROPERTY: Final = "etc.smart.device.type.car.charger.led.config.brightness"
 
 # MQTT connection settings.
 MQTT_HOST = "mqtt.smappee.net"

@@ -9,6 +9,7 @@ from collections.abc import Sized
 from contextlib import suppress
 from datetime import datetime, timedelta
 from hashlib import sha256
+from math import isfinite
 import re
 import time
 from typing import Any
@@ -19,14 +20,36 @@ from homeassistant.loader import async_get_integration
 
 from .api.dashboard_client import DashboardRequestStats
 from .api.discovery import measurement_role
-from .models.mqtt_diagnostics import MqttRouteDiagnosticTarget, MqttRoutingDiagnostics
+from .api.output_mqtt import topic_shape
+from .const import DASHBOARD_REFRESH_AFTER_WRITE_DELAY, DASHBOARD_REFRESH_INTERVAL
+from .coordinators.power import mqtt_channel_topic
+from .device_diagnostics import (
+    async_device_inventory,
+    gateway_type,
+    module_inventory,
+    phase_field_status,
+    phase_settings,
+    site_devices,
+)
+from .helpers import charging_session_phase
+from .models.mqtt_diagnostics import (
+    LedUpdateDiagnostic,
+    MqttRouteDiagnosticTarget,
+    MqttRoutingDiagnostics,
+)
 from .models.runtime_data import (
     DashboardRecoveryDiagnostics,
     RuntimeData,
     SmappeeEvConfigEntry,
     SmappeeStationRuntime,
 )
-from .models.state import IntegrationData, StationState
+from .models.state import (
+    ChargingSchedule,
+    ConnectorState,
+    HighLevelConfigMap,
+    IntegrationData,
+    StationState,
+)
 from .mqtt_setup import mqtt_routing_diagnostics
 
 REDACT_KEYS = {
@@ -73,7 +96,7 @@ def _obfuscate(value: object, *, keep: int = 4) -> str | None:
 
 
 _SERVICE_LOCATION_TOPIC_RE = re.compile(r"(?<=servicelocation/)[^/]+")
-_DEVICE_TOPIC_RE = re.compile(r"(?<=devices/)[^/]+")
+_DEVICE_TOPIC_RE = re.compile(r"(?:(?<=devices/)(?!updated$)|(?<=outputmodule/))[^/]+")
 
 
 def _topic_alias(prefix: str, value: str) -> str:
@@ -84,6 +107,8 @@ def _topic_alias(prefix: str, value: str) -> str:
 
 def _diagnostic_topic(topic: str) -> str:
     """Return a correlatable MQTT topic without retaining identifier fragments."""
+    if "/outputmodule/" in topic:
+        return topic_shape(topic)
     redacted, location_count = _SERVICE_LOCATION_TOPIC_RE.subn(
         lambda match: _topic_alias("location", match.group(0)), topic
     )
@@ -115,7 +140,7 @@ _STATUS_PATH_RE = re.compile(
 # Leaf keys that hold identifiers or free text, never status.
 _FREE_TEXT_KEY_RE = re.compile(
     r"uuid|serial|name|label|description|email|address"
-    r"|rfid|card|badge|plate|vin|phone|user|owner|token",
+    r"|rfid|card|badge|plate|vin|phone|user|owner|token|password|secret|credential|api_?key",
     re.I,
 )
 _MAX_STATUS_TEXT = 64
@@ -275,6 +300,8 @@ def _station_connectivity_info(
         "dashboard_refresh_age_s": _age_seconds(
             getattr(coord, "_last_dashboard_refresh", None), now
         ),
+        "dashboard_refresh_interval_s": int(DASHBOARD_REFRESH_INTERVAL.total_seconds()),
+        "dashboard_refresh_after_write_delay_s": DASHBOARD_REFRESH_AFTER_WRITE_DELAY,
         "rest_poll_interval_s": poll_interval,
     }
 
@@ -436,6 +463,60 @@ def _mqtt_info(
     }
 
 
+def _schedule_summary(
+    schedules: list[ChargingSchedule] | None, enabled: bool | None
+) -> dict[str, Any]:
+    """Distinguish unknown, disabled and empty groups without publishing routines."""
+    if not isinstance(schedules, list):
+        return {"available": False, "enabled": enabled}
+    return {
+        "available": True,
+        "enabled": enabled,
+        "schedule_count": len(schedules),
+        "enabled_schedule_count": sum(row.active is True for row in schedules),
+        "upcoming_schedule_present": any(row.upcoming is True for row in schedules),
+    }
+
+
+def _connector_tracking(conn: ConnectorState | None, coord: object) -> dict[str, Any]:
+    """Explain how session signals are interpreted without changing the refresh loop."""
+    if not isinstance(conn, ConnectorState):
+        return {}
+    signals = (conn.session_state, conn.status_current, conn.session_cause)
+    phases = {charging_session_phase(signal, None, None) for signal in signals}
+    interval = getattr(coord, "_session_active_loop_interval", None)
+    return {
+        "charging_schedules": {
+            "standard": _schedule_summary(
+                conn.standard_charging_schedules, conn.standard_schedules_enabled
+            ),
+            "smart": _schedule_summary(conn.charging_schedules, conn.smart_schedules_enabled),
+        },
+        "session_tracking": {
+            "effective_session_phase": charging_session_phase(*signals),
+            "conflicting_state_signals": len(phases - {None}) > 1,
+            "station_poll_interval_s": interval if type(interval) is int else None,
+        },
+    }
+
+
+def _station_writes(
+    runtime: RuntimeData | None, bucket: SmappeeStationRuntime
+) -> dict[str, Any] | None:
+    """Match the same location and device pair used by the Dashboard handles."""
+    dashboard = (runtime.dashboard or runtime.api) if runtime else None
+    stats = getattr(dashboard, "request_stats", None)
+    if not isinstance(stats, DashboardRequestStats):
+        return None
+    clients = [bucket.station_client, *(c.connector_client for c in bucket.connectors.values())]
+    devices = {
+        (str(client.service_location_id), str(client.dashboard_device_id))
+        for client in clients
+        if getattr(client, "dashboard_device_id", None)
+    }
+    return stats.write_summary(devices)
+
+
 def _request_stats_info(stats: object, now: float) -> dict[str, Any] | None:
     """Return Dashboard request volume per endpoint since the client was created."""
     if not isinstance(stats, DashboardRequestStats):
@@ -447,6 +528,8 @@ def _request_stats_info(stats: object, now: float) -> dict[str, Any] | None:
         "requests_total": total,
         "requests_per_hour": round(total * 3600 / window_s, 1) if window_s >= 60 else None,
         "rate_limited": stats.rate_limited,
+        "auth_retries": stats.auth_retries,
+        "smart_device_writes": stats.write_summary(),
         "requests_by_endpoint": dict(
             sorted(stats.requests_by_endpoint.items(), key=lambda item: (-item[1], item[0]))
         ),
@@ -529,6 +612,7 @@ def _routing_topics_info(
     station_aliases: dict[str, str],
     current_station_ids: dict[str, int],
     current_site_id: int | None,
+    led_updates: dict[str, LedUpdateDiagnostic] | None = None,
 ) -> list[dict[str, Any]]:
     """Return redacted route topics and final-runtime membership details."""
     return [
@@ -536,6 +620,11 @@ def _routing_topics_info(
             "topic": _diagnostic_topic(topic),
             "messages_received": message_counts.get(topic, 0),
             "target_count": len(targets),
+            **(
+                {"last_led_update": led_updates[topic]}
+                if led_updates and topic in led_updates
+                else {}
+            ),
             "targets": [
                 _routing_target_info(
                     target,
@@ -550,16 +639,21 @@ def _routing_topics_info(
     ]
 
 
+def _station_aliases(stations: dict[str, SmappeeStationRuntime]) -> dict[str, str]:
+    """Use the same anonymous station references in MQTT and hardware diagnostics."""
+    return {
+        station_key: f"station_{index}"
+        for index, station_key in enumerate(sorted(stations, key=_sort_as_text), start=1)
+    }
+
+
 def _mqtt_routing_info(
     states: list[MqttRoutingDiagnostics],
     site: object,
 ) -> dict[str, Any]:
     """Return route snapshots and counters for every setup attempted for one site."""
     stations = getattr(site, "stations", {}) or {}
-    station_aliases = {
-        station_key: f"station_{index}"
-        for index, station_key in enumerate(sorted(stations, key=_sort_as_text), start=1)
-    }
+    station_aliases = _station_aliases(stations)
     current_station_ids = {
         station_key: id(bucket.station_coordinator)
         for station_key, bucket in stations.items()
@@ -620,6 +714,7 @@ def _mqtt_routing_info(
                 ),
                 "observed_routes": _routing_topics_info(
                     state.observed_routes,
+                    led_updates=state.led_updates,
                     message_counts=state.messages_received_by_topic,
                     station_aliases=station_aliases,
                     current_station_ids=current_station_ids,
@@ -646,6 +741,117 @@ def _mqtt_routing_info(
         "started_setup_count": sum(state.started for state in states),
         "duplicate_setup_detected": len(states) > 1,
         "setups": setups,
+    }
+
+
+_METER_PATH = re.compile(
+    r"\$\.(?:channelData|activePowerData|reactivePowerData|currentData|"
+    r"phaseVoltageData|lineVoltageData|importActiveEnergyData|exportActiveEnergyData)"
+    r"\[[0-9]{1,4}\]"
+)
+_METER_METRICS = (
+    "activePower",
+    "reactivePower",
+    "current",
+    "meterReadings",
+    "phaseVoltage",
+    "lineVoltage",
+    "powerFactor",
+)
+
+
+def _meter_aspects(paths: object) -> list[dict[str, Any]]:
+    """Keep only indexed meter paths, numeric multipliers and phase labels."""
+    aspects: list[dict[str, Any]] = []
+    if not isinstance(paths, list):
+        return aspects
+    for item in paths:
+        if not isinstance(item, dict):
+            continue
+        path = item.get("path")
+        if not isinstance(path, str) or not _METER_PATH.fullmatch(path):
+            continue
+        aspect: dict[str, Any] = {"path": path}
+        multiplier = item.get("multiplier")
+        if type(multiplier) is int or (isinstance(multiplier, float) and isfinite(multiplier)):
+            aspect["multiplier"] = multiplier
+        if item.get("label") in ("PHASEA", "PHASEB", "PHASEC", "L1", "L2", "L3"):
+            aspect["label"] = item["label"]
+        aspects.append(aspect)
+    return aspects
+
+
+def _meter_channels(source: dict[str, Any]) -> dict[str, Any]:
+    """Describe potential CT channels without copying credentials or custom topics."""
+    channels = source.get("updateChannels")
+    if not isinstance(channels, dict):
+        return {}
+    result = {}
+    for metric in _METER_METRICS:
+        channel = channels.get(metric)
+        if not isinstance(channel, dict) or not (topic := mqtt_channel_topic(channel)):
+            continue
+        result[metric] = {
+            "topic": _diagnostic_topic(topic)
+            if re.fullmatch(r"servicelocation/[^/]+/power", topic)
+            else _topic_alias("topic", topic),
+            "aspect_paths": _meter_aspects(channel.get("aspectPaths")),
+        }
+    return result
+
+
+def _measurement_code(value: object) -> str | None:
+    """Only include Dashboard enum codes, never free-form descriptions."""
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Z][A-Z_]{0,63}", value) else None
+
+
+def _meter_diagnostics(configs: HighLevelConfigMap) -> dict[str, Any]:
+    """Separate supported CT mappings from unrecognised measurements (#366)."""
+    groups: dict[str, list[dict[str, Any]]] = {"submeters": [], "unmapped_measurements": []}
+    available = False
+    for location, config in enumerate(configs.values(), start=1):
+        rows = config.get("measurements") if isinstance(config, dict) else None
+        if not isinstance(rows, list):
+            continue
+        available = True
+        for index, row in enumerate(rows, start=1):
+            if not isinstance(row, dict):
+                continue
+            role = measurement_role(row)
+            if role not in (None, "submeter"):
+                continue
+            measurements = groups["submeters" if role else "unmapped_measurements"]
+            appliance = row.get("appliance")
+            if not isinstance(appliance, dict):
+                appliance = {}
+            actuals = row.get("actuals")
+            if not isinstance(actuals, list):
+                actuals = []
+            identifiers = _measurement_identifiers(row)["identifier_fields_present"]
+            if row.get("id") not in (None, ""):
+                identifiers.append("id")
+            if appliance.get("id") not in (None, ""):
+                identifiers.append("appliance_id")
+            measurements.append(
+                {
+                    "location_alias": f"location_{location}",
+                    "measurement_index": index,
+                    "type": _measurement_code(row.get("type")),
+                    "category": _measurement_code(row.get("category")),
+                    "appliance_type": _measurement_code(appliance.get("type")),
+                    "name_present": bool(row.get("name")),
+                    "identifier_fields_present": identifiers,
+                    "channels": _meter_channels(row),
+                    "actuals": [
+                        {"actual_index": i, "channels": _meter_channels(actual)}
+                        for i, actual in enumerate(actuals, start=1)
+                        if isinstance(actual, dict)
+                    ],
+                }
+            )
+    return {
+        key: {"available": available, "count": len(items), "measurements": items}
+        for key, items in groups.items()
     }
 
 
@@ -975,10 +1181,12 @@ async def async_get_config_entry_diagnostics(
     """Return diagnostics for a config entry."""
 
     out: dict[str, Any] = {}
+    rt: RuntimeData | None = getattr(entry, "runtime_data", None)
+    hardware_aliases: dict[str, str] = {}
+    inventory = await async_device_inventory(rt, hardware_aliases)
     # Reference point for every *_age_s field and the epoch *_rx fields.
     now = time.time()
 
-    rt: RuntimeData | None = getattr(entry, "runtime_data", None)
     out["runtime_mode"] = rt.mode.value if rt is not None else None
     recovery = getattr(rt, "recovery", None)
     if not isinstance(recovery, DashboardRecoveryDiagnostics):
@@ -1063,6 +1271,7 @@ async def async_get_config_entry_diagnostics(
                 "name_present": site.site_name is not None,
                 "uuid": _obfuscate(site.site_uuid),
                 "serial": _obfuscate(site.gateway_serial),
+                "gateway_type": gateway_type(site.gateway_type),
                 "control_location_ids": [
                     _obfuscate(v) for v in _safe_sorted(site.control_location_ids)
                 ],
@@ -1075,9 +1284,15 @@ async def async_get_config_entry_diagnostics(
                 "mqtt_connected_any": mqtt_connected_any,
                 "mqtt": _mqtt_info(mqtt_obj, sensitive_values),
                 "mqtt_routing": _mqtt_routing_info(routing_states, site),
+                "smart_devices": site_devices(site, inventory),
+                "output_modules": site.output_coordinator.diagnostics()
+                if site.output_coordinator
+                else None,
+                **_meter_diagnostics(site.highlevel_configs),
             }
         )
         # per-station and connectors inside same site loop
+        station_aliases = _station_aliases(stations)
         for st_uuid, bucket in (stations or {}).items():
             coord = bucket.station_coordinator
             st_client = bucket.station_client
@@ -1087,9 +1302,11 @@ async def async_get_config_entry_diagnostics(
             # Coordinator data is None until the first refresh, whatever its type says.
             data: IntegrationData | None = coord.data if coord else None
             st = data.station if data else None
+            details = st.dashboard_charging_station_details if st else None
             stations_out.append(
                 {
                     "site_alias": site_alias,
+                    "station_alias": station_aliases[st_uuid],
                     "service_location_id": _obfuscate(site_id),
                     "station_uuid": _obfuscate(st_uuid),
                     "station_handle": _handle_info(st_client),
@@ -1106,10 +1323,17 @@ async def async_get_config_entry_diagnostics(
                     "mqtt_connected": st.mqtt_connected if st else None,
                     "last_mqtt_rx": st.last_mqtt_rx if st else None,
                     "connectivity": _station_connectivity_info(coord, st, now),
-                    "dashboard_details": _payload_schema_info(
-                        st.dashboard_charging_station_details if st else None,
-                        sensitive_values,
-                    ),
+                    "phase_settings": phase_settings(details),
+                    "phase_fields_omitted": phase_field_status(details),
+                    "modules": module_inventory(details, hardware_aliases),
+                    "smart_device_writes": _station_writes(rt, bucket),
+                    "led_routing": {
+                        "registered_led_count": len(bucket.led_devices),
+                        "led_uuid_count": sum(
+                            bool(led.led_device_uuid) for led in bucket.led_devices.values()
+                        ),
+                    },
+                    "dashboard_details": _payload_schema_info(details, sensitive_values),
                     "connector_client_count": len(connector_clients),
                     "connector_state_count": len((data.connectors or {}) if data else {}),
                     "power_mapping": _power_mapping_info(coord),
@@ -1121,6 +1345,8 @@ async def async_get_config_entry_diagnostics(
                 connectors_out.append(
                     {
                         "site_alias": site_alias,
+                        "station_alias": station_aliases[st_uuid],
+                        **_connector_tracking(cstate, coord),
                         "service_location_id": _obfuscate(site_id),
                         "station_uuid": _obfuscate(st_uuid),
                         "connector_uuid": _obfuscate(cuuid),

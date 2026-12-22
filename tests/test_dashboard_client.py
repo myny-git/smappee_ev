@@ -132,6 +132,7 @@ async def test_login_success_updates_token_and_refresh_token(expected_user_agent
                     "token": "login-token",
                     "refreshToken": "login-refresh",
                     "tokenExpirationTimestamp": expires_at,
+                    "refreshTokenExpirationTimestamp": expires_at + 86_400_000,
                 },
             )
         ]
@@ -149,8 +150,39 @@ async def test_login_success_updates_token_and_refresh_token(expected_user_agent
     assert client.refresh_token == "login-refresh"  # noqa: S105 - fake test token
     assert client._token_expires_at_ms == expires_at
     token_callback.assert_called_once_with({"dashboard_refresh_token": "login-refresh"})
-    assert session.post_calls[0][1]["json"] == {"userName": "user", "password": "pass"}
-    assert session.post_calls[0][1]["headers"] == {"User-Agent": expected_user_agent}
+    [(url, options)] = session.post_calls
+    assert url == "https://dashboard.smappee.net/api/v10/login"
+    assert options["json"] == {"userName": "user", "password": "pass", "refresh": 1}
+    assert type(options["json"]["refresh"]) is int
+    assert options["headers"] == {"Accept": "application/json", "User-Agent": expected_user_agent}
+
+
+@pytest.mark.parametrize(
+    "response_fields", [{}, {"refreshToken": ""}, {"refreshToken": "  "}, {"refreshToken": True}]
+)
+@pytest.mark.parametrize("login", [False, True], ids=["refresh", "login"])
+async def test_runtime_keeps_refresh_token_when_no_replacement_is_issued(response_fields, login):
+    """Keep the saved token and reuse the access token until it expires."""
+    data = {
+        "token": "access",
+        "tokenExpirationTimestamp": int(time.time() * 1000) + 300_000,
+        **response_fields,
+    }
+    session = _Session(posts=[_Response(200, data)])
+    updates = MagicMock()
+    client = _client(
+        session,
+        username="user",
+        password="pass",  # noqa: S106 - synthetic credential
+        refresh_token="saved",  # noqa: S106 - synthetic credential
+        token_update_callback=updates,
+    )
+    authenticate = client.async_login if login else client.async_refresh
+    assert await authenticate()
+    assert await client.async_ensure_auth()
+    assert len(session.post_calls) == 1
+    assert client.refresh_token == "saved"  # noqa: S105 - synthetic credential
+    updates.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -533,7 +565,11 @@ async def test_dashboard_request_reauthenticates_and_retries_after_unauthorized(
         "new-token",
     ]
     token_updates.assert_called_once_with({"dashboard_refresh_token": "new-refresh"})
-    assert session.post_calls[0][1]["headers"] == {"User-Agent": expected_user_agent}
+    [(url, options)] = session.post_calls
+    assert url == "https://dashboard.smappee.net/api/v10/login/refresh"
+    assert options["json"] == {"refreshToken": "old-refresh", "language": "nl"}
+    assert options["headers"] == {"Accept": "application/json", "User-Agent": expected_user_agent}
+    assert client._token_expires_at_ms == expires_at
     assert all(
         call[2]["headers"]["User-Agent"] == expected_user_agent for call in session.request_calls
     )
@@ -623,7 +659,7 @@ async def test_dashboard_request_refused_refresh_falls_back_to_login(refresh_sta
     client._token_expires_at_ms = expires_at
 
     assert await client._request("GET", "v11/example", return_json=True) == {"ok": True}
-    assert [url.rsplit("/", 1)[-1] for url, _ in session.post_calls] == ["refreshToken", "login"]
+    assert [url.rsplit("/", 1)[-1] for url, _ in session.post_calls] == ["refresh", "login"]
     assert client.refresh_token == "login-refresh"  # noqa: S105 - fake refresh token
 
 
@@ -769,6 +805,30 @@ async def test_dashboard_login_and_refresh_handle_bad_payloads_and_statuses():
         await refresh.async_refresh()
     with pytest.raises(SmappeeProtocolError):
         await refresh.async_refresh()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved", [None, "  ", "expired"])
+async def test_existing_entry_reuses_access_only_login_after_missing_or_refused_refresh(saved):
+    """Concurrent requests must not each trigger a password login."""
+    expires_at = int(time.time() * 1000) + 300_000
+    posts = [_Response(200, {"token": "access", "tokenExpirationTimestamp": expires_at})]
+    if saved == "expired":
+        posts.insert(0, _Response(401))
+    session = _Session(posts=posts)
+    updates = MagicMock()
+    client = _client(
+        session,
+        username="user",
+        password="pass",  # noqa: S106 - synthetic credential
+        refresh_token=saved,
+        token_update_callback=updates,
+    )
+    assert all(await asyncio.gather(*(client.async_ensure_auth() for _ in range(3))))
+    assert [url.rsplit("/", 1)[-1] for url, _ in session.post_calls] == (
+        ["refresh", "login"] if saved == "expired" else ["login"]
+    )
+    updates.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1045,3 +1105,71 @@ async def test_request_stats_count_endpoints_without_identifiers_and_rate_limits
     }
     assert stats.rate_limited == 1
     assert "5010012345" not in json.dumps(stats.requests_by_endpoint)
+
+
+async def test_location_inventory_uses_only_the_two_read_endpoints():
+    session = _Session(
+        requests=[
+            _Response(200, [{"type": "POWERBOX"}]),
+            _Response(200, []),
+            _Response(200, {"private": True}),
+            _Response(200, None),
+        ]
+    )
+    client = _client(session)
+    client.async_ensure_auth = AsyncMock(return_value=True)
+    assert await client.async_get_location_devices(321) == [{"type": "POWERBOX"}]
+    assert await client.async_get_controllable_nodes(321) == []
+    assert await client.async_get_location_devices(322) is None
+    assert await client.async_get_controllable_nodes(322) is None
+    assert [(method, url.split("/api/")[-1]) for method, url, _ in session.request_calls] == [
+        ("GET", f"v10/servicelocation/{sid}/{path}")
+        for sid in (321, 322)
+        for path in ("devices", "homecontrol/controllablenodes")
+    ]
+
+
+async def test_command_diagnostics_separate_retries_repeats_and_device_ids():
+    session = _Session(
+        requests=[
+            _Response(401),
+            _Response(200),
+            _Response(200),
+            _Response(204),
+            _Response(200),
+            _Response(500),
+            _Response(200),
+        ]
+    )
+    client = _client(session)
+    client.async_ensure_auth = AsyncMock(return_value=True)
+    client._async_refresh_or_login = AsyncMock(return_value=True)
+    await client.async_set_percentage_limit(111111, "private", 15)
+    await client.async_set_led_brightness(222222, "private", 50)
+    await client.async_set_percentage_limit(111111, "private", 15)
+    await client.async_set_percentage_limit(111111, "private", 20)
+    with pytest.raises(SmappeeServerError):
+        await client.async_pause_charging(111111, "private")
+    await client.async_execute_device_action(111111, "private", "secret", [{"name": "sensitive"}])
+    stats = client.request_stats
+    assert stats.auth_retries == 1
+    assert sum(stats.requests_by_endpoint.values()) == 7
+    summary = stats.write_summary()
+    assert summary["total"] == 6
+    assert summary["succeeded"] == 5
+    assert summary["failed"] == 1
+    assert summary["consecutive_repeats"] == 1
+    assert summary["by_operation"] == {
+        "setPercentageLimit": 3,
+        "pauseCharging": 1,
+        "setBrightness": 1,
+        "other": 1,
+    }
+    assert summary["mean_device_interval_s"] >= 0
+    led = stats.write_summary({("222222", "private")})
+    assert led["by_operation"] == {"setBrightness": 1}
+    assert led["mean_device_interval_s"] is None
+    serialized = json.dumps([summary, stats.requests_by_endpoint])
+    for secret in ("111111", "222222", "private", "secret", "sensitive"):
+        assert secret not in serialized
+        assert secret not in repr(stats)

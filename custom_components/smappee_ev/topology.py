@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from .api.device_handle import SmappeeDeviceHandle
+from .helpers import safe_str
 from .models.runtime_data import SmappeeConnectorRuntime, SmappeeLedRuntime, SmappeeStationRuntime
 from .models.state import DashboardObject, DashboardObjectList
 
@@ -30,16 +31,6 @@ def is_connector(dev: dict[str, Any]) -> bool:
     if isinstance(t, dict):
         return (t.get("category") or "").upper() == "CARCHARGER"
     return (dev.get("type") or "").upper() == "CARCHARGER"
-
-
-def safe_str(value: object) -> str | None:
-    """Return a stripped string, or None for None, blanks and "none"/"null"."""
-    if value is None:
-        return None
-    text = str(value).strip()
-    if text.lower() in {"none", "null"}:
-        return None
-    return text or None
 
 
 def _find_in(dev: dict, *keys: str) -> str | None:
@@ -214,6 +205,32 @@ def _make_led_runtimes(led_devices: dict[str, Any]) -> dict[str, SmappeeLedRunti
             led_device_name=led_name,
         )
     return runtimes
+
+
+def enrich_led_uuids(
+    stations: dict[str, SmappeeStationRuntime], devices: DashboardObjectList
+) -> None:
+    """Join station LED modules to the smart-device list of this control location.
+
+    Station details can omit the UUID used by devices/updated. Never guess by
+    position, device name or station count.
+    """
+    uuids: dict[str, set[str]] = {}
+    for device in devices:
+        kind = device.get("type")
+        category = kind.get("category") if isinstance(kind, dict) else kind
+        if str(category).upper() != "LED":
+            continue
+        led_id = safe_str(device.get("id")) or safe_str(device.get("smartDeviceId"))
+        uuid = safe_str(device.get("uuid")) or safe_str(device.get("smartDeviceUuid"))
+        if led_id and uuid:
+            uuids.setdefault(led_id, set()).add(uuid)
+
+    for station in stations.values():
+        for key, led in station.led_devices.items():
+            matches = uuids.get(led.led_device_id or key)
+            if not led.led_device_uuid and matches and len(matches) == 1:
+                led.led_device_uuid = next(iter(matches))
 
 
 def _add_connector_runtime(

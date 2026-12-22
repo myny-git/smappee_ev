@@ -545,10 +545,10 @@ def test_dashboard_station_number_ranges(coordinator, dashboard_client):
     )
 
     assert capacity.native_min_value == 0
-    assert capacity.native_max_value == 10
+    assert capacity.native_max_value == 25
     assert capacity.native_step == 0.1
     assert overload.native_min_value == 0
-    assert overload.native_max_value == 32
+    assert overload.native_max_value == 80
     assert overload.native_step == 1
 
 

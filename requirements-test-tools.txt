@@ -1,0 +1,6 @@
+# Shared by the minimum and latest Home Assistant test environments.
+# Both pytest-homeassistant fixtures patch habluetooth.util.recover_adapter.
+# Remove this pin when both fixtures support the habluetooth 10 API.
+habluetooth==9.0.0
+pytest-cov>=7.1.0,<8
+ruff>=0.17.7

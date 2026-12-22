@@ -9,6 +9,7 @@ from typing import Any, cast
 
 from ..helpers import (
     charging_session_paused,
+    led_update_brightness,
     percentage_to_current,
     resolve_connector_current_range,
 )
@@ -51,14 +52,6 @@ class MqttMixin(CoordinatorMixin):
             return None
         name = topic[i + len(marker) :]
         return name.split("/", 1)[0] if name else None
-
-    @staticmethod
-    def _as_int(v: object, default: int | None = None) -> int | None:
-        if not isinstance(v, int | float | str):
-            return default
-        with suppress(TypeError, ValueError):
-            return int(v)
-        return default
 
     @staticmethod
     def _derive_base_mode(mode: str | None, strategy: str | None) -> str | None:
@@ -162,6 +155,7 @@ class MqttMixin(CoordinatorMixin):
                 if observation is not None:
                     result.connector(uuid).add("control_complete")
                     self._complete_control[uuid] = observation
+                self._observe_schedule_signal(uuid, payload, complete=observation is not None)
         elif topic.endswith("/power") or topic in (self._power_index_maps_by_topic or {}):
             changed |= self._handle_power(topic, payload, result)
         elif "/etc/chargingstation/acchargingstation/" in topic and topic.endswith("/properties"):
@@ -173,6 +167,20 @@ class MqttMixin(CoordinatorMixin):
         if changed or any(result.connector_fields.values()):
             self.async_update_listeners()
         return result
+
+    def _observe_schedule_signal(self, uuid: str, payload: dict, *, complete: bool) -> None:
+        """Only a complete packet can signal that the optimisation target disappeared."""
+        previous = self._schedule_signals.get(uuid, (None, None, None))
+        mode = self._get_any(payload, "chargingMode")
+        strategy = self._get_any(payload, "optimizationStrategy")
+        signal = (
+            mode if isinstance(mode, str) and mode.strip() else previous[0],
+            strategy if isinstance(strategy, str) and strategy.strip() else previous[1],
+            "optimisationTarget" in payload if complete else previous[2],
+        )
+        self._schedule_signals[uuid] = signal
+        if any(old is not None and old != new for old, new in zip(previous, signal, strict=True)):
+            self._queue_schedule_refresh(uuid)
 
     @staticmethod
     def _control_observation(payload: dict[str, Any]) -> dict[str, str] | None:
@@ -450,19 +458,7 @@ class MqttMixin(CoordinatorMixin):
 
     def _handle_led_updated(self, payload: dict) -> bool:
         """Parse LED controller 'devices/updated' and update station.led_brightness."""
-        vals = payload.get("configurationPropertyValues") or []
-        if not isinstance(vals, list):
-            return False
-
-        new_bri = None
-        for item in vals:
-            if (
-                isinstance(item, dict)
-                and item.get("propertySpecName")
-                == "etc.smart.device.type.car.charger.led.config.brightness"
-            ):
-                new_bri = self._as_int(item.get("value"))
-                break
+        _, new_bri = led_update_brightness(payload.get("configurationPropertyValues"))
 
         if new_bri is None:
             return False

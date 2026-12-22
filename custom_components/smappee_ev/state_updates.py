@@ -33,7 +33,7 @@ async def async_write[T](action: Awaitable[T], refresh: Callable[[], None]) -> T
         result = await action
     except ConfigEntryAuthFailed:
         raise
-    except (Exception, asyncio.CancelledError):
+    except Exception, asyncio.CancelledError:
         # A failed response does not prove that the server rejected the write.
         refresh()
         raise

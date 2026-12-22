@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
 import logging
 from typing import Any, override
 
@@ -8,19 +9,22 @@ from aiohttp import ClientError
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.helpers.update_coordinator import CoordinatorEntity, UpdateFailed
 
+from .api.dashboard_client import SmappeeDashboardClient
 from .api.device_handle import SmappeeDeviceHandle
 from .api.errors import SmappeeError
-from .const import DOMAIN
+from .const import DOMAIN, MANUFACTURER
 from .coordinator import SmappeeCoordinator
 from .entity import SmappeeConnectorEntity, SmappeeStationRestEntity, chain_entity_id_changed
-from .helpers import anonymize_uuid
-from .models.runtime_data import SmappeeEvConfigEntry
+from .helpers import anonymize_uuid, site_device_identifier
+from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry
 from .models.state import IntegrationData, StationState
+from .output_module import OutputCoordinator, OutputKey
 from .state_updates import async_write, update_connector, update_station
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,9 +53,31 @@ async def async_setup_entry(
     """Set up Smappee EV switches (multi-station)."""
     runtime = config_entry.runtime_data
 
+    def output_switches(outputs: OutputCoordinator) -> list[OutputSwitch]:
+        parent = dr.async_get(hass).async_get_device_by_identifier(
+            site_device_identifier(outputs.sid), config_entry.entry_id
+        )
+        return [OutputSwitch(outputs, key, parent.id if parent else None) for key in outputs.data]
+
+    def discovered(outputs: OutputCoordinator) -> None:
+        async_add_entities(output_switches(outputs), False)
+
     entities: list[SwitchEntity] = []
     for sid, site in (runtime.sites or {}).items():
         sid_int = int(sid)
+        dashboard = runtime.dashboard or runtime.api
+        if (
+            runtime.mode == RuntimeMode.NORMAL
+            and isinstance(dashboard, SmappeeDashboardClient)
+            and not dashboard.monitoring_only
+        ):
+            outputs = OutputCoordinator(hass, config_entry, sid_int, dashboard)
+            site.output_coordinator = outputs
+            await outputs.async_refresh()
+            if not outputs.last_update_success:
+                outputs.retry_discovery(discovered)
+            elif outputs.data:
+                entities.extend(output_switches(outputs))
         for st_uuid, bucket in site.stations.items():
             coord: SmappeeCoordinator | None = bucket.station_coordinator
             st_client: SmappeeDeviceHandle | None = bucket.station_client
@@ -91,6 +117,59 @@ async def async_setup_entry(
                     )
 
     async_add_entities(entities, False)
+
+
+class OutputSwitch(CoordinatorEntity[OutputCoordinator], SwitchEntity):
+    """Expose the Dashboard's logical action, including blocking actions."""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self, coordinator: OutputCoordinator, key: OutputKey, parent_id: str | None
+    ) -> None:
+        super().__init__(coordinator)
+        self.key = key
+        serial, cid = key
+        identifier = coordinator.identifier(serial)
+        control = coordinator.data[key]
+        self._attr_unique_id = f"{identifier}:{cid}"
+        self._attr_name = control.name
+        self._attr_device_info = dr.DeviceInfo(
+            identifiers={(DOMAIN, identifier)},
+            name=f"Output Module {serial}",
+            manufacturer=MANUFACTURER,
+            model="Output Module",
+            serial_number=serial,
+            sw_version=control.firmware,
+            via_device_id=parent_id,
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        return self.is_on is not None
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        return self.coordinator.state(self.key)
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_state(self.key, True)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_state(self.key, False)
+
+    @override
+    async def async_request_call[T](self, coro: Coroutine[Any, Any, T]) -> T:
+        """Only output services bypass the platform semaphore during confirmation.
+
+        The coordinator serializes the actual PUTs. Charger services continue
+        using Entity.async_request_call and the existing PARALLEL_UPDATES limit.
+        """
+        return await coro
 
 
 # ====================================================================================

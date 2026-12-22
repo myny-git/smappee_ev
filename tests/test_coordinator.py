@@ -262,6 +262,83 @@ def test_dashboard_unknown_mode_clears_previous_selection(coordinator):
     assert conn.ui_mode_base is None
 
 
+def test_dashboard_load_management_parses_smart_charging_schedules(coordinator):
+    """#287: schedules in the load-management payload reach connector state."""
+    conn = coordinator.data.connectors["test_uuid"]
+    changed = coordinator._merge_dashboard_load_management(
+        conn,
+        {
+            "active": True,
+            "optimizationStrategy": "SCHEDULES_FIRST_THEN_EXCESS",
+            "schedules": [
+                {
+                    "id": "sched-1",
+                    "active": True,
+                    "upcoming": True,
+                    "dayTypes": ["WEEKDAY"],
+                    "hours": 7,
+                    "minutes": 30,
+                    "operatingWindow": {
+                        "from": {"hours": 22, "minutes": 0},
+                        "to": {"hours": 7, "minutes": 30},
+                    },
+                    "optimisationTarget": "MINIMUM_COST",
+                    "minimumDrivingRange": 300.0,
+                    "minimumAdditionalKwh": 20.5,
+                    "minimumTargetSoC": 80,
+                },
+                "not-a-schedule",
+            ],
+        },
+    )
+    assert changed
+    assert conn.load_management_active is True
+    assert conn.charging_schedules is not None
+    assert len(conn.charging_schedules) == 1
+    schedule = conn.charging_schedules[0]
+    assert schedule.schedule_id == "sched-1"
+    assert schedule.upcoming is True
+    assert schedule.day_types == ["WEEKDAY"]
+    assert (schedule.departure_hours, schedule.departure_minutes) == (7, 30)
+    assert schedule.operating_window_from == "22:00"
+    assert schedule.operating_window_to == "07:30"
+    assert schedule.minimum_driving_range_km == 300.0
+    assert schedule.minimum_additional_kwh == 20.5
+    assert schedule.minimum_target_soc == 80
+
+
+@pytest.mark.parametrize("invalid", [False, True, 1.5, -1, 60, "invalid", "NaN"])
+def test_dashboard_schedule_rejects_invalid_times(coordinator, invalid):
+    conn = coordinator.data.connectors["test_uuid"]
+    item = {
+        "hours": invalid,
+        "minutes": invalid,
+        "minimumTargetSoC": False,
+        "minimumDrivingRange": "NaN",
+        "operatingWindow": {
+            "from": {"hours": 24, "minutes": 0},
+            "to": {"hours": "23", "minutes": "59"},
+        },
+    }
+    coordinator._merge_dashboard_load_management(conn, {"schedules": [item]})
+    schedule = conn.charging_schedules[0]
+    assert schedule.departure_hours is None
+    assert schedule.departure_minutes is None
+    assert schedule.operating_window_from is None
+    assert schedule.operating_window_to == "23:59"
+    assert schedule.minimum_target_soc is None
+    assert schedule.minimum_driving_range_km is None
+
+
+def test_dashboard_load_management_without_schedules_keeps_previous(coordinator):
+    """A payload without schedules must not erase known schedules."""
+    conn = coordinator.data.connectors["test_uuid"]
+    coordinator._merge_dashboard_load_management(conn, {"schedules": [{"id": "sched-1"}]})
+    coordinator._merge_dashboard_load_management(conn, {"optimizationStrategy": "NONE"})
+    assert conn.charging_schedules is not None
+    assert [s.schedule_id for s in conn.charging_schedules] == ["sched-1"]
+
+
 def test_partial_mqtt_message_retains_known_mode(coordinator):
     conn = coordinator.data.connectors["test_uuid"]
     conn.selected_mode = conn.ui_mode_base = "SOLAR"
@@ -486,7 +563,7 @@ class TestSmappeeCoordinator:
 
         assert not changed
         message = warning.call_args.args[1]
-        assert "test****uuid" in message
+        assert "tes****uid" in message
         assert "test_uuid" not in message
 
     @pytest.mark.asyncio
@@ -824,6 +901,41 @@ class TestSmappeeCoordinator:
         assert result.led_brightness is None
         assert result.available is None
         assert result.api_available is False
+
+    @pytest.mark.asyncio
+    async def test_malformed_smart_device_properties_do_not_break_the_poll(self, coordinator):
+        """A null or malformed property list, e.g. from another device at the location,
+        must not raise and make every station and connector entity unavailable."""
+        brightness = {
+            "spec": {"name": "etc.smart.device.type.car.charger.led.config.brightness"},
+            "value": {"value": 40},
+        }
+        coordinator.station_client.async_get_smartdevices = AsyncMock(
+            return_value=[
+                None,
+                {"configurationProperties": None},
+                {"configurationProperties": [None, "x", {"spec": None}]},
+                {"configurationProperties": [brightness]},
+            ]
+        )
+        station = await coordinator._fetch_station_state(coordinator.station_client)
+        assert station.api_available is True
+        assert station.led_brightness == 40
+
+        client = coordinator.connector_clients["test_uuid"]
+        client.async_get_smartdevice = AsyncMock(
+            return_value={
+                "properties": [
+                    None,
+                    {"spec": "x"},
+                    {"spec": {"name": "chargingState"}, "value": "Charging"},
+                ],
+                "configurationProperties": None,
+            }
+        )
+        snapshot = await coordinator._fetch_connector_state(client)
+        assert snapshot.state.session_state == "Charging"
+        assert snapshot.reported_max_current is None
 
     def test_rest_poll_keeps_reported_station_availability(self, coordinator):
         """The poll never reads availability, so it must not replace a reported value."""
@@ -1493,6 +1605,9 @@ class TestSmappeeCoordinator:
         assert coordinator._as_int(None, 5) == 5
         assert coordinator._as_int("invalid") is None
         assert coordinator._as_int("invalid", 5) == 5
+        # A boolean is not a number for any MQTT or Dashboard field.
+        assert coordinator._as_int(True) is None
+        assert coordinator._as_int(False, 5) == 5
 
     def test_derive_base_mode(self, coordinator):
         """Test UI mode derivation from strategy."""

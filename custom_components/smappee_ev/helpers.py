@@ -11,7 +11,14 @@ from typing import Any, Final, Literal, NamedTuple
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 
-from .const import CONFIGURATION_URL, DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT, DOMAIN, MANUFACTURER
+from .const import (
+    CONFIGURATION_URL,
+    DEFAULT_MAX_CURRENT,
+    DEFAULT_MIN_CURRENT,
+    DOMAIN,
+    LED_BRIGHTNESS_PROPERTY,
+    MANUFACTURER,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -20,6 +27,24 @@ TOTAL_RESET_RATIO: Final = 0.9
 # Separate measurements, over at least this period, that must report such a drop.
 TOTAL_RESET_CONFIRMATIONS: Final = 3
 TOTAL_RESET_MIN_DURATION: Final = timedelta(minutes=5)
+
+
+def led_update_brightness(properties: object) -> tuple[bool, int | None]:
+    """Return property presence and a valid brightness for both MQTT and diagnostics."""
+    if isinstance(properties, list):
+        for prop in properties:
+            if (
+                not isinstance(prop, dict)
+                or prop.get("propertySpecName") != LED_BRIGHTNESS_PROPERTY
+            ):
+                continue
+            value = prop.get("value")
+            if isinstance(value, str) and len(value) <= 3 and value.isdecimal():
+                value = int(value)
+            if type(value) is int and 0 <= value <= 100:
+                return True, value
+            return True, None
+    return False, None
 
 
 def charging_session_phase(
@@ -166,8 +191,8 @@ def make_site_device_info(
     """Return Home Assistant device_info for a site/service location."""
     name = site_device_name(site_sid, site_name)
     model = site_device_model(gateway_type)
-    # Keyword construction works for both the TypedDict (HA < 2026.11) and the
-    # dataclass; optional fields are passed only when known, never assigned later.
+    # DeviceInfo is a dataclass: optional fields are passed only when known,
+    # never assigned later.
     if gateway_serial:
         return DeviceInfo(
             identifiers={site_device_identifier(site_sid)},
@@ -568,6 +593,16 @@ def format_as_hms(td: timedelta) -> str:
     return f"{hours:02}:{minutes:02}:{seconds:02}"
 
 
+def safe_str(value: object) -> str | None:
+    """Return a stripped string, or None for None, blanks and "none"/"null"."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.lower() in {"none", "null"}:
+        return None
+    return text or None
+
+
 def anonymize_uuid(uuid: str | None) -> str:
     """Mask a UUID while keeping it consistent for debugging."""
     if uuid is None:
@@ -575,4 +610,4 @@ def anonymize_uuid(uuid: str | None) -> str:
     if not uuid or len(uuid) < 8:
         return "****"
 
-    return f"{uuid[:4]}****{uuid[-4:]}"
+    return f"{uuid[:3]}****{uuid[-3:]}"

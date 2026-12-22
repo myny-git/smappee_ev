@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+
+from .submeters import submeter_channels, submeter_identity
 
 
 @dataclass(slots=True)
@@ -44,6 +46,8 @@ class MqttChannelSpec:
     username: str | None
     password: str | None
     aspect_paths: list[dict[str, Any]]
+    meter_id: str | None = field(default=None, repr=False)
+    meter_name: str | None = field(default=None, repr=False)
 
 
 def _safe_str(value: Any) -> str | None:
@@ -194,21 +198,33 @@ def _iter_mqtt_channels(channels: Any) -> list[tuple[str, dict[str, Any]]]:
     return out
 
 
-def measurement_role(measurement: dict[str, Any]) -> str | None:
+def _classify_measurement(
+    measurement: dict[str, Any],
+) -> tuple[str | None, dict[str, dict[str, Any]]]:
     mtype = str(measurement.get("type") or "").upper()
-    if mtype == "GRID":
-        return "grid"
-    if mtype == "PRODUCTION":
-        return "production"
-    if mtype == "STORAGE":
-        return "storage"
+    if mtype != "APPLIANCE":
+        return {"GRID": "grid", "PRODUCTION": "production", "STORAGE": "storage"}.get(mtype), {}
     appliance = measurement.get("appliance")
     appliance_type = appliance.get("type") if isinstance(appliance, dict) else None
     category = appliance_type or measurement.get("category")
     normalized = "".join(char for char in str(category or "").upper() if char.isalnum())
-    if mtype == "APPLIANCE" and normalized == "CARCHARGER":
-        return "car_charger"
-    return None
+    if normalized == "CARCHARGER":
+        return "car_charger", {}
+    channels = submeter_channels(measurement)
+    return ("submeter" if channels else None), channels
+
+
+def measurement_role(measurement: dict[str, Any]) -> str | None:
+    """Classify a measurement consistently for routing and diagnostics."""
+    return _classify_measurement(measurement)[0]
+
+
+def _measurement_channels(measurement: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    channels = _iter_mqtt_channels(measurement.get("updateChannels"))
+    for actual in measurement.get("actuals") or []:
+        if isinstance(actual, dict):
+            channels.extend(_iter_mqtt_channels(actual.get("updateChannels")))
+    return channels
 
 
 def parse_mqtt_channel_specs_from_highlevel(
@@ -222,7 +238,13 @@ def parse_mqtt_channel_specs_from_highlevel(
     specs: list[MqttChannelSpec] = []
     seen: set[tuple[Any, ...]] = set()
 
-    def add_spec(role: str, metric: str, channel: dict[str, Any]) -> None:
+    def add_spec(
+        role: str,
+        metric: str,
+        channel: dict[str, Any],
+        meter_id: str | None = None,
+        meter_name: str | None = None,
+    ) -> None:
         if str(channel.get("protocol") or "").upper() != "MQTT":
             return
         topic = _safe_str(channel.get("name"))
@@ -234,6 +256,7 @@ def parse_mqtt_channel_specs_from_highlevel(
         key = (
             service_location_id,
             role,
+            meter_id,
             metric,
             topic,
             tuple(str(item.get("path") or "") for item in aspect_paths),
@@ -250,22 +273,24 @@ def parse_mqtt_channel_specs_from_highlevel(
                 username=_safe_str(channel.get("userName")),
                 password=_safe_str(channel.get("password")),
                 aspect_paths=aspect_paths,
+                meter_id=meter_id,
+                meter_name=meter_name,
             )
         )
 
     for measurement in config.get("measurements") or []:
         if not isinstance(measurement, dict):
             continue
-        role = measurement_role(measurement)
+        role, channels = _classify_measurement(measurement)
         if not role:
             continue
-        for metric, channel in _iter_mqtt_channels(measurement.get("updateChannels")):
+        if role == "submeter":
+            identity, name = submeter_identity(measurement, channels)
+            for metric, channel in channels.items():
+                add_spec(role, metric, channel, identity, name)
+            continue
+        for metric, channel in _measurement_channels(measurement):
             add_spec(role, metric, channel)
-        for actual in measurement.get("actuals") or []:
-            if not isinstance(actual, dict):
-                continue
-            for metric, channel in _iter_mqtt_channels(actual.get("updateChannels")):
-                add_spec(role, metric, channel)
 
     update_spec_roles = {
         "consumption": "consumption",

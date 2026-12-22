@@ -63,7 +63,7 @@ def test_refresh_replaces_only_own_outdated_stopped_container(initializer, tmp_p
             return json.dumps([containers[args[1]]])
         if args[0] == "rm":
             return args[1]
-        pytest.fail(f"Unexpected docker command: {args}")
+        raise AssertionError(f"Unexpected docker command: {args}")
 
     docker = MagicMock(side_effect=command)
     monkeypatch.setattr(initializer, "docker", docker)

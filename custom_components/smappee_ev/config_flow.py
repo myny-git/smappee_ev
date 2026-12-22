@@ -84,14 +84,16 @@ async def _async_dashboard_auth_data(
             return None, ERROR_UNKNOWN
         _LOGGER.debug("Dashboard login response did not include a usable access token")
         return None, ERROR_UNKNOWN
-    except ConfigEntryAuthFailed as err:
-        _LOGGER.debug("Dashboard authentication rejected during setup: %s", err)
+    except ConfigEntryAuthFailed:
+        _LOGGER.debug("Dashboard authentication rejected during setup")
         return None, ERROR_AUTH_FAILED
     except (SmappeeError, aiohttp.ClientError, RuntimeError, TimeoutError) as err:
-        _LOGGER.debug("Dashboard authentication unavailable during setup: %s", err)
+        _LOGGER.debug("Dashboard authentication unavailable during setup (%s)", type(err).__name__)
         return None, ERROR_CANNOT_CONNECT
     except (TypeError, ValueError) as err:
-        _LOGGER.debug("Dashboard authentication returned an unexpected response: %s", err)
+        _LOGGER.debug(
+            "Dashboard authentication returned an unexpected response (%s)", type(err).__name__
+        )
         return None, ERROR_UNKNOWN
 
 
@@ -126,7 +128,7 @@ class SmappeeEvConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return None if topologies else "invalid_station_serial"
         except ConfigEntryAuthFailed:
             return ERROR_AUTH_FAILED
-        except (SmappeeError, aiohttp.ClientError, RuntimeError, TimeoutError):
+        except SmappeeError, aiohttp.ClientError, RuntimeError, TimeoutError:
             return ERROR_CANNOT_CONNECT
         except Exception:
             # Remote payloads can contain credentials; do not log their contents.
@@ -191,8 +193,9 @@ class SmappeeEvConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         try:
             data, error = await _async_dashboard_auth_data(user_input, session)
-        except Exception:
-            _LOGGER.exception("Unexpected error during authentication")
+        except Exception as err:
+            # Exception messages and chained tracebacks can include the login response.
+            _LOGGER.error("Unexpected error during authentication (%s)", type(err).__name__)
             errors["base"] = ERROR_UNKNOWN
             return self.async_show_form(step_id=step_id, data_schema=data_schema, errors=errors)
         if data is None or error is not None:

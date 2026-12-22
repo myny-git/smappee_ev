@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from ..api.device_handle import SmappeeDeviceHandle
     from ..coordinator import SmappeeSiteCoordinator, SmappeeStationCoordinator
     from ..coordinators.status import SmappeeStatusCoordinator
+    from ..output_module import OutputCoordinator
 
 type MqttRuntimeValue = SmappeeMqtt | list[SmappeeMqtt] | None
 
@@ -102,6 +103,7 @@ class SmappeeSiteRuntime:
     mqtt_clients: MqttRuntimeValue = None
     site_coordinator: SmappeeSiteCoordinator | None = None
     stations: dict[str, SmappeeStationRuntime] = field(default_factory=dict)
+    output_coordinator: OutputCoordinator | None = None
 
 
 @dataclass

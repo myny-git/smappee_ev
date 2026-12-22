@@ -1,21 +1,8 @@
 ############################################################
-# Test / Dev requirements for Smappee EV integration
-# Constrain versions to avoid resolver conflicts and flaky CI.
+# Test requirements for the minimum supported Home Assistant release
 ############################################################
-
-# Minimum supported Home Assistant release (hacs.json). Its test plugin stopped
-# at 2026.10.4; requirements-test-latest.txt tests the latest release with Home
-# Assistant's own pytest-homeassistant package.
-pytest-cov>=7.1.0,<8
-pytest-homeassistant-custom-component>=0.13.346,<0.14
-
-# Home Assistant core + type stubs (keep in sync!)
-homeassistant==2026.10.4
-homeassistant-stubs==2026.10.0
-
-# MQTT: pytest-homeassistant-custom-component currently pins paho-mqtt==1.6.1.
-# To avoid conflict with aiomqtt>=2 (needs paho>=2.1), we stub aiomqtt in tests.
-# (No explicit aiomqtt or paho-mqtt pin here; paho-mqtt 1.6.1 pulled transitively.)
-
-# Linting
-ruff>=0.17.6
+# Dependabot skips this file. When the minimum in hacs.json changes, update
+# both pins together and keep requirements-mqtt-test.txt in sync.
+pytest-homeassistant==2026.11.3
+homeassistant==2026.11.3
+-r requirements-test-tools.txt

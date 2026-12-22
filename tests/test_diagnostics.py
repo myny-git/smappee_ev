@@ -14,6 +14,7 @@ from custom_components.smappee_ev.diagnostics import (
     _dashboard_info,
     _diagnostic_topic,
     _handle_info,
+    _meter_diagnostics,
     _mqtt_client_count,
     _mqtt_info,
     _mqtt_routing_info,
@@ -231,6 +232,117 @@ def mock_config_entry(mock_runtime_data):
     entry.state = state
 
     return entry
+
+
+async def test_submeter_measurements_in_site_diagnostics(hass, mock_config_entry):
+    """Include CT paths from a site without relying on the charger's filtered specs."""
+    topic = "servicelocation/private-location/power"
+    power = {
+        "protocol": "MQTT",
+        "name": topic,
+        "userName": "private-user",
+        "password": "private-password",
+        "aspectPaths": [
+            {"path": f"$.channelData[{index}]", "multiplier": 1, "label": phase}
+            for index, phase in zip((9, 11, 13), ("PHASEA", "PHASEB", "PHASEC"), strict=True)
+        ],
+    }
+    pump = {
+        "type": "APPLIANCE",
+        "category": "HEATING",
+        "name": "private-name",
+        "appliance": {"type": "HEAT_PUMP", "uuid": "private-appliance", "id": 98765},
+        "id": "private-id",
+        "uuid": "private-meter",
+        "updateChannels": {
+            "activePower": power,
+            "meterReadings": {
+                **power,
+                "aspectPaths": [{"path": "$.exportActiveEnergyData[3]", "multiplier": -1}],
+            },
+        },
+        "actuals": [
+            {
+                "updateChannels": {
+                    "current": {**power, "aspectPaths": [{"path": "$.currentData[3]"}]}
+                }
+            }
+        ],
+    }
+    site = mock_config_entry.runtime_data.sites[12345]
+    site.highlevel_configs = {
+        12345: {
+            "measurements": [{"type": "GRID"}, pump, {"type": "STORAGE"}, {"type": "PRODUCTION"}]
+        },
+        98765: {"measurements": [{"type": "APPLIANCE", "category": "car charger"}]},
+    }
+    original = json.dumps(site.highlevel_configs)
+    diagnostics = await async_get_config_entry_diagnostics(hass, mock_config_entry)
+    assert diagnostics["sites_detail"][0]["unmapped_measurements"]["count"] == 0
+    info = diagnostics["sites_detail"][0]["submeters"]
+    assert info["available"] is True
+    assert info["count"] == 1
+    (meter,) = info["measurements"]
+    assert meter["measurement_index"] == 2
+    assert meter["type"] == "APPLIANCE"
+    assert meter["appliance_type"] == "HEAT_PUMP"
+    assert meter["category"] == "HEATING"
+    assert meter["name_present"] is True
+    assert meter["identifier_fields_present"] == ["uuid", "appliance_uuid", "id", "appliance_id"]
+    assert meter["channels"]["activePower"] == {
+        "topic": _diagnostic_topic(topic),
+        "aspect_paths": power["aspectPaths"],
+    }
+    assert meter["channels"]["meterReadings"]["aspect_paths"][0]["multiplier"] == -1
+    assert meter["actuals"][0]["channels"]["current"]["aspect_paths"] == [
+        {"path": "$.currentData[3]"}
+    ]
+    assert "private-" not in json.dumps(diagnostics)
+    assert "98765" not in json.dumps(info)
+    assert json.dumps(site.highlevel_configs) == original
+
+
+def test_unmapped_measurements_filter_untrusted_fields_and_handle_missing_config():
+    """A missing Dashboard cache differs from a cache with no extra meters."""
+    assert _meter_diagnostics({})["unmapped_measurements"] == {
+        "available": False,
+        "count": 0,
+        "measurements": [],
+    }
+    assert (
+        _meter_diagnostics({1: {"measurements": []}})["unmapped_measurements"]["available"] is True
+    )
+    row = {
+        "type": "APPLIANCE",
+        "category": "private location",
+        "appliance": None,
+        "actuals": [None, {"updateChannels": "private"}],
+        "updateChannels": {
+            "private": {},
+            "current": {"protocol": "HTTP", "name": "private"},
+            "activePower": {
+                "protocol": "MQTT",
+                "name": "servicelocation/abc/private",
+                "aspectPaths": [
+                    None,
+                    {"path": "$.private[0]"},
+                    {"path": "$.activePowerData[1]", "multiplier": "private", "label": "private"},
+                ],
+            },
+            "meterReadings": {"protocol": "MQTT", "name": "private", "aspectPaths": None},
+        },
+    }
+    info = _meter_diagnostics(
+        {1: {"measurements": [None, row]}, 2: {"measurements": [{"type": "OTHER"}]}, 3: {}}
+    )["unmapped_measurements"]
+    assert info["count"] == 2
+    first, second = info["measurements"]
+    assert first["location_alias"] != second["location_alias"]
+    assert first["category"] is None
+    assert set(first["channels"]) == {"activePower", "meterReadings"}
+    assert first["channels"]["activePower"]["aspect_paths"] == [{"path": "$.activePowerData[1]"}]
+    assert first["channels"]["meterReadings"]["aspect_paths"] == []
+    assert "private" not in json.dumps(info)
 
 
 class TestDiagnostics:
@@ -1081,15 +1193,20 @@ async def test_diagnostics_expose_station_connectivity_evidence_without_identifi
         "serialNumber": "STATION001",
         "available": True,
         "connectionState": "OFFLINE since reboot of STATION001",
+        "phaseType": "THREE_PHASE",
+        "allowedPhaseTypes": ["SINGLE_PHASE", "THREE_PHASE"],
+        "userConfiguredChargingPhases": {"supported": False, "name": "Private phase label"},
         "modules": [
             {
                 "smartDevice": {
                     "id": "connector-device-1",
                     "carCharger": {
                         "connectionStatus": "DISCONNECTED",
+                        "phases": 3,
                         "status": {"current": "ERROR", "stoppedByCloud": False},
                         "chargingStateUpdateChannel": {
-                            "name": "servicelocation/test-uuid/etc/carcharger/state"
+                            "password": "short-secret",
+                            "name": "servicelocation/test-uuid/etc/carcharger/state",
                         },
                     },
                 }
@@ -1109,6 +1226,23 @@ async def test_diagnostics_expose_station_connectivity_evidence_without_identifi
     assert connectivity["heartbeat_age_s"] == pytest.approx(30, abs=5)
     assert connectivity["charger_telemetry_age_s"] == pytest.approx(2400, abs=5)
     assert connectivity["rest_poll_interval_s"] == 300
+    assert connectivity["dashboard_refresh_interval_s"] == 1800
+    assert connectivity["dashboard_refresh_after_write_delay_s"] == 120
+    assert station_out["station_alias"] == "station_1"
+    assert station_out["modules"]["items"][0]["smartDevice"]["identifier_fields_present"] == ["id"]
+    assert station_out["led_routing"]["registered_led_count"] == len(bucket.led_devices)
+    assert station_out["led_routing"]["led_uuid_count"] == sum(
+        bool(led.led_device_uuid) for led in bucket.led_devices.values()
+    )
+    assert station_out["phase_fields_omitted"] == {}
+    assert station_out["phase_settings"] == {
+        "phaseType": "THREE_PHASE",
+        "allowedPhaseTypes": ["SINGLE_PHASE", "THREE_PHASE"],
+        "userConfiguredChargingPhases": {"supported": False},
+        "modules[0].smartDevice.carCharger.phases": 3,
+    }
+    assert "short-secret" not in json.dumps(station_out)
+    assert "Private phase label" not in json.dumps(station_out)
 
     details = station_out["dashboard_details"]
     status_fields = details["status_fields"]

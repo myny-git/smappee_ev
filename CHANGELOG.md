@@ -7,6 +7,115 @@ Non-stable versions are intentionally omitted.
 References point to the related GitHub issues, pull requests or discussions
 where the bug report, testing notes or design discussion can be found.
 
+## [Unreleased]
+
+## [2026.12.2] - 2026-12-22
+
+This release adds Output Module switches, CT submeter sensors and Standard
+charging schedules. It also improves LED updates on sites with several chargers.
+
+### Breaking change
+
+**Home Assistant 2026.11 or newer is required.** If you use 2026.10,
+update Home Assistant before installing this release.
+
+### Output Module
+
+- Control each active ON/OFF switch by its Smappee name. In normal Dashboard
+  mode, supported modules appear as devices under the site.
+- Verify each switch command against the Dashboard and allow time for delayed
+  state changes. A pending check leaves other switches available.
+- Refresh active output switches every minute and on module MQTT messages.
+  All switches on a module share one subscription on the existing connection.
+- Retry discovery after a failed initial inventory read. If later reads fail,
+  keep the last known state for up to three minutes.
+- If the Smappee web dashboard or app still shows an old setting after a
+  change in Home Assistant, refresh the page or reopen the app.
+
+### CT submeters and site limits
+
+- Discover supported appliance meters automatically. Power and imported energy
+  are enabled by default when available. Optional sensors include exported
+  energy, reactive power and per-phase measurements.
+- Raise the maximum quarter-hour peak setting from 10 to 25 kW and the
+  overload protection limit from 32 to 80 A. Existing settings stay unchanged.
+
+### Charging schedules and station updates
+
+- Show the upcoming Standard charging window
+  ([#374](https://github.com/myny-git/smappee_ev/issues/374)) alongside the
+  existing Smart departure time and charging targets
+  ([#287](https://github.com/myny-git/smappee_ev/issues/287)). Each connector
+  now shows whether each schedule group is enabled.
+- Both schedule types are **read-only** in Home Assistant. The Smappee web
+  dashboard doesn't offer schedule controls. Manage schedules and charging
+  targets in the Smappee app.
+- Refresh schedules earlier when relevant MQTT charging settings change.
+  Changes to times alone can take up to the regular 30-minute refresh.
+- Match MQTT LED brightness updates to the correct station by Dashboard UUID,
+  including changes to 0%. Ambiguous matches wait for a Dashboard refresh.
+- Skip malformed smart device properties so one device cannot interrupt updates
+  for other devices on the site. An invalid grid support value no longer
+  appears as zero.
+
+### Diagnostics
+
+- Include recognised and unmapped CT measurements, hardware and smart device
+  capabilities, phase settings, LED routing and charging schedule summaries.
+- Compare Home Assistant and Dashboard output states, inspect the last ten
+  switch commands and check MQTT subscription results and message counts.
+  Dashboard request statistics also include smart device writes.
+
+### Updating
+
+Update Smappee EV and restart Home Assistant. If upgrading from a version
+before 2026.12.0, make a backup first and review the device changes in the
+2026.12.0 release notes below.
+
+Special thanks to [@MarkDQ1975](https://github.com/MarkDQ1975) for sharing
+diagnostics and testing CT submeters and Output Module switches during the
+beta ([#366](https://github.com/myny-git/smappee_ev/issues/366)).
+
+## [2026.12.1] - 2026-12-15
+
+Smappee has updated its API. This release restores Dashboard sign-in and token
+renewal after the December 15 change and adds a **Smart charging schedule**
+sensor for each connector.
+
+### Dashboard access
+
+- Use the new Dashboard login and refresh endpoints and explicitly request a
+  refresh token when signing in.
+- Keep the saved refresh token if the Dashboard returns no usable replacement.
+- Keep sensitive error details out of the sign-in logs.
+
+### Smart charging schedules
+
+The new read-only sensor shows the next scheduled departure as `HH:MM`. When
+Smappee does not flag the next departure, the sensor uses the weekly schedule
+and Home Assistant's local time. It skips disabled schedules and invalid times.
+
+The `schedules` attribute lists all schedules, including days, operating windows
+and range, energy or battery targets. Continue to edit schedules in the Smappee
+app. The sensor uses existing Dashboard data without extra requests.
+
+### Updating
+
+Update the integration and restart Home Assistant. Existing configurations
+with valid credentials should reconnect automatically. If Home Assistant asks
+you to sign in, reauthenticate the existing entry. You do not need to remove it.
+
+If upgrading from a version before 2026.12.0, make a backup first and read the
+breaking changes below.
+
+Related changes include
+[Issue #357](https://github.com/myny-git/smappee_ev/issues/357),
+[Issue #360](https://github.com/myny-git/smappee_ev/issues/360),
+[PR #358](https://github.com/myny-git/smappee_ev/pull/358),
+[PR #361](https://github.com/myny-git/smappee_ev/pull/361),
+[Issue #287](https://github.com/myny-git/smappee_ev/issues/287)
+and [PR #359](https://github.com/myny-git/smappee_ev/pull/359).
+
 ## [2026.12.0] - 2026-12-04
 
 This release shows connectors as parts of their charging station and keeps

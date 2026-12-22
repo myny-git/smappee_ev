@@ -5,7 +5,7 @@
 
 ## About
 
-This integration requires Home Assistant 2026.10 or newer. From the January
+This integration requires Home Assistant 2026.11 or newer. From the January
 release (2027.1.0), it requires Home Assistant 2026.12 or newer.
 
 This Home Assistant integration provides extended local control and monitoring for Smappee EV chargers, including charging modes, current limits, availability control, LED brightness, and status feedback. It is intended for users who want to integrate their Smappee EV charger more deeply into Home Assistant, EVCC, or other energy management setups. Depending on your device and configuration, energy-related data may also be available.
@@ -31,13 +31,18 @@ Feel free to join the Discord channel if you have questions, want to share feedb
 [![Discord][discord-shield]][discord-url]
 </div>
 
-## 2026.12.0: Connectors as child devices
+## What's new in 2026.12.2
 
-The December release shows connectors as parts of their charging station and
-keeps charging sessions, controls and energy totals correct when MQTT or the
-Dashboard is unavailable. Make a backup before updating: the device conversion
-cannot be undone. See the [changelog](CHANGELOG.md) for all changes and upgrade
-notes.
+**Requires Home Assistant 2026.11 or newer.** Update Home Assistant first
+if you still use 2026.10. After updating Smappee EV, restart Home Assistant.
+
+- Control [Smappee Output Module](#smappee-output-module) switches and
+  follow changes made in the Smappee app.
+- Monitor power and energy for individual appliances with [CT submeters](#ct-submeters).
+- View [Standard charging windows and Smart departures](#charging-schedules)
+  and check which schedule groups are enabled for each connector.
+
+See the [changelog](CHANGELOG.md) for site limits, LED updates and diagnostics.
 
 ## Breaking changes in the 2026.12.x version
 
@@ -96,6 +101,203 @@ selected charging station. Existing registry entries are migrated in place durin
 number platform setup, preserving entity IDs and user customizations. If duplicate
 entries already exist, they are retained and a warning is logged; they are not
 automatically deleted.
+
+### Charging schedules
+
+Each connector has four **read-only** schedule entities. The Smappee web
+dashboard doesn't offer schedule controls. Use the Smappee app to create,
+edit, enable, disable or delete Standard and Smart schedules and to change
+charging targets.
+
+- **Standard charging schedule** shows the start time of the window Smappee
+  marks as upcoming. The state is unknown when the group is disabled or no
+  window is marked. Its attributes include the end time, days and whether the
+  window crosses midnight.
+- **Smart charging schedule** shows the next departure. It uses Smappee's
+  selection first, then the weekly schedule and Home Assistant's local time
+  if no departure is marked. Older Dashboard responses still work.
+- **Standard charging schedules enabled** and **Smart charging schedules
+  enabled** show the two group settings. A group can remain on when all
+  individual schedules are off. Check `enabled_schedule_count` and the
+  `schedules` attribute on the corresponding time sensor for the details.
+
+The integration checks schedules during the regular 30-minute Dashboard
+refresh. A change in charging mode, optimisation strategy or presence of
+the optimisation target in MQTT charging state messages can trigger an
+earlier read for the affected connector. Edits to times alone may only
+appear after the regular refresh.
+
+### CT submeters
+
+Smappee EV automatically adds a device under the site for each non-charger
+`APPLIANCE` with supported MQTT measurements. The device uses the name configured
+in Smappee. After adding or renaming a meter in Smappee, reload the integration
+to refresh the devices.
+
+**Power** (W) and **Energy import** (kWh) are enabled by default when available.
+On the device page you can also enable energy export, reactive power and
+per-phase power, current and power factor. The integration uses the phases and
+channels configured for each meter. It only calculates a phase's power factor
+when active and reactive power arrive in the same message. The ratio is
+`P / √(P² + Q²)` and is unknown when both values are zero.
+
+Energy totals come from the meter counters. A missing phase leaves the previous
+total in place. Each sensor becomes unavailable after five minutes without a
+valid reading. Submeters do not change the existing household consumption,
+grid, solar, battery or EV measurements.
+
+### Diagnostics for unrecognised measurements
+
+If a CT submeter is missing, download diagnostics from the Smappee EV entry in
+**Settings → Devices & services**. Under `data.sites_detail`, each site's
+`submeters` section lists recognised meters and `unmapped_measurements` lists
+measurements that discovery skipped,
+including available MQTT array indexes, phase labels and multipliers.
+Both sections omit appliance names, raw identifiers and MQTT credentials.
+Review the file before sharing it.
+
+If `available` is false, wait for Dashboard discovery to complete and download
+the report again. A count of zero in `unmapped_measurements` with `available`
+true means that discovery recognised all listed measurement types.
+
+### Site limits and diagnostics
+
+The maximum quarter-hour peak setting for capacity protection now goes up
+to **25 kW**. The overload protection setting goes up to **80 A**. Updating
+the integration keeps your existing settings.
+
+#### Smart device, phase and LED diagnostics
+
+When you download diagnostics in normal mode, the integration requests the
+smart device list once per distinct site, control or measurement location.
+This includes the parent gateway when the chargers have separate locations.
+The inventory adds no periodic polling and skips these requests in MQTT-only mode.
+
+- `data.sites_detail[].smart_devices` lists device categories, recognised
+  property and action names, parameter names and output counts when supplied by
+  the Dashboard. It omits device names, identifier values and raw property values.
+  A location with `available: false` has no usable response. An available
+  location with `count: 0` returned an empty list.
+- `data.stations[].phase_settings` shows recognised phase types, configured
+  charging phases and module phase information from the cached station details.
+  These fields describe the configuration. They do not enable phase switching.
+- For LED troubleshooting, compare the station's `led_brightness` and
+  `connectivity.dashboard_refresh_age_s` with `last_led_update` and `target_count`
+  in the observed MQTT routes. The report includes the last receipt time, the
+  presence of device identifiers and the brightness percentage when recognised.
+  The normal Dashboard refresh interval is 30 minutes. A Dashboard write from
+  Home Assistant can trigger an additional refresh after two minutes.
+
+### LED updates and station modules
+
+At setup, the integration matches each station's LED device ID to the UUID in
+the Dashboard smart device list for its control location. An MQTT brightness
+update can then reach the correct station immediately, including a change to
+0%. If the device is unknown or matches multiple stations, the integration
+waits for the regular Dashboard refresh. No extra polling is required.
+
+To check a change made in the Smappee app, download diagnostics after changing
+one station at a time. Within the same site, match `data.stations[].station_alias`
+to the observed MQTT route for `devices/updated`. A successful delivery should
+have `target_count` equal to 1. The station's `led_routing` shows how many
+LEDs were registered and how many have a UUID.
+
+Each station's `modules.items` preserves the original zero-based array indices.
+Expand `childModules` to see nested hardware. Where available, the report shows
+the module type, active state, position, firmware versions, smart device
+capabilities and which identifier fields were present. It omits identifier
+values and custom labels. `phase_fields_omitted` distinguishes null values
+from unrecognised values. Manual phase switching remains unavailable.
+
+### Smappee Output Module
+
+In normal Dashboard mode the integration reads the parent site's hardware
+inventory at setup. Each active Output Module with supported controls appears
+as a device linked to the site. Its switches use the names configured in
+Smappee. **On** activates the named action, so turning on a control named
+“Block heating” requests a block.
+
+The integration uses active controls with exactly one ON and one OFF
+configuration. A channel marked `NONE` can still belong to a valid control.
+Startup and diagnostics never switch outputs. If the first hardware read
+fails, discovery retries after 15 seconds and doubles the delay up to five
+minutes. A successful empty inventory stops discovery. Reload the integration
+after adding new controls in Smappee.
+
+Each command selects one Dashboard configuration. Home Assistant checks the
+reported state immediately, then waits 1, 2, 4 and 8 seconds between checks
+as needed. A lost response or a server error (HTTP 5xx) can still be confirmed
+by reading the state.
+A rejected command gets one readback and an error. Confirmation never resends
+the command. A new request for the same output replaces the pending check.
+Other switches remain usable while confirmation is pending.
+
+Switching in both directions was tested with an Output Module running
+firmware 1.28. If the Smappee web dashboard or app still shows the previous
+setting after a change in Home Assistant, refresh the page or reopen the app
+before sending another command.
+
+Sites with enabled output switches refresh every 60 seconds. A message on
+the configured module topic or any subtopic also requests a Dashboard read.
+The integration groups messages for one second and reads again ten seconds
+later, because the Dashboard can lag behind the module. It allows at most one
+message-triggered read every ten seconds. Only the Dashboard supplies state.
+Run `homeassistant.update_entity` on a switch to request a manual refresh.
+
+If a Dashboard read fails, switches keep their last known state and remain
+usable for up to three minutes after the last successful read. Home Assistant
+usually retries every 15 seconds during that time. The switches then become
+unavailable until a read succeeds. A retained state can be out of date and
+never confirms a command.
+
+#### Output diagnostics
+
+- Under `smart_devices[].hardware_devices.items[].output_controls`, compare
+  the fresh Dashboard reading (`is_on`) with the integration's current state
+  (`ha_is_on`). Downloading diagnostics does not update the switch.
+- Under `sites_detail[].output_modules.commands`, use the same output aliases
+  to inspect the last ten commands since setup. Each record includes the
+  previous and requested states, PUT result, timed readbacks, confirmation
+  time and final result. `other_changed` marks a change on another control of
+  that module without a matching recent Home Assistant command.
+  `other_commanded` marks a change that such a command explains.
+  An accepted PUT alone does not confirm the physical relay position.
+- `output_modules.last_successful_read_age_s` is the age of the current states.
+  `states_expired` shows whether they are too old to use.
+- `output_modules.mqtt` reports registration, subscription status, message
+  count and the last message's metadata for each module. All switches on a
+  module share one subscription on the existing MQTT connection. The report
+  omits payload values, credentials, device IDs and custom names.
+
+### Hardware and command diagnostics
+
+In normal mode, downloading diagnostics also reads `/devices` and
+`/homecontrol/controllablenodes` once per distinct location. The export
+shares an eight-second budget across the inventory requests. A failed
+request can leave a partial report. Downloading diagnostics never operates an output.
+
+Under `data.sites_detail[].smart_devices[]`, check each location separately.
+The existing `devices` list covers smart devices. The new `hardware_devices`
+and `controllable_nodes` sections have independent availability flags.
+An available list with a count of zero means Smappee returned an empty list.
+An unavailable section means the response was missing, skipped or unusable.
+Matching `hardware_alias` values link entries with the same serial within
+that report. The inventory omits serial values, user labels and raw payloads.
+The site also reports a recognised gateway type when available.
+
+To investigate frequent commands, compare `data.dashboard.request_stats.smart_device_writes`
+with `data.stations[].smart_device_writes`. The counters cover smart device
+actions and property updates since the Dashboard client started. The global
+summary also includes Output Module commands as `setOutputState`. They count
+a command once across authentication retries. Repeats and mean intervals
+compare consecutive commands to the same device. The counters cannot
+identify which automation initiated a command.
+
+Each connector's `charging_schedules` summarises group settings, schedule
+counts and upcoming flags without departure times or days. `session_tracking`
+shows the phase used by the integration, conflicting signals and the
+station's active session polling interval when running. The update leaves
+charging behaviour and refresh intervals unchanged.
 
 ### Home battery measurements
 
@@ -254,7 +456,7 @@ status entity IDs and custom names are migrated in place when upgrading.
 
 [![Add to my Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=myny-git&repository=smappee_ev&category=integration)
 
-### Home Assistant 2026.11 and newer: Marketplace
+### Marketplace
 
 1. Open **Settings -> Marketplace** and accept the community-content notice if prompted.
 2. Search for **Smappee EV**, open it, and select **Install**.
@@ -272,13 +474,6 @@ notice if prompted so installations and updates can continue.
 
 The installation button above also works with Marketplace. See the official
 [Marketplace migration guide](https://hacs.netlify.app/docs/marketplace/) for details.
-
-### Home Assistant 2026.10: HACS
-
-1. In Home Assistant, go to **HACS** → **Integrations**.
-2. Search for `Smappee EV`.
-3. Click the **download** button in the right bottom side
-4. Restart Home Assistant.
 
 ### Manual Installation
 

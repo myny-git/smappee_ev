@@ -16,6 +16,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from .api.dashboard_client import SmappeeDashboardClient
 from .api.device_handle import SmappeeDeviceHandle, SmartDeviceRequests
+from .api.discovery import MqttChannelSpec
 from .api.errors import SmappeeError
 from .const import (
     MQTT_REAL_POWER_FRESHNESS_TIMEOUT,
@@ -39,6 +40,7 @@ from .coordinators.power import (
 )
 from .coordinators.session_tracking import SessionTrackingMixin
 from .coordinators.storage import StorageMeasurements
+from .coordinators.submeters import MeterReading, build_submeters
 from .coordinators.update_failure import update_failed
 from .helpers import anonymize_uuid
 from .models.state import (
@@ -49,6 +51,7 @@ from .models.state import (
     SiteData,
     SiteState,
 )
+from .mqtt_specs import mqtt_specs_from_highlevel_configs
 from .state_updates import StateChanges, StateConfirmations, state_staging_copy
 
 _LOGGER = logging.getLogger(__name__)
@@ -83,7 +86,7 @@ class SmappeeSiteCoordinator(FreshnessCoordinator[SiteData]):
         self.gateway_serial = gateway_serial
         self.gateway_type = gateway_type
         self._highlevel_configs = highlevel_configs or {}
-        self.storage_measurements = StorageMeasurements(self._highlevel_configs)
+        self.configure_meters(mqtt_specs_from_highlevel_configs(self._highlevel_configs, log=False))
         self.monitoring_only = False
         self.measurement_freshness = MeasurementFreshness()
         self._power_index_maps_by_topic: dict[str, DashboardObject] | None = None
@@ -92,6 +95,18 @@ class SmappeeSiteCoordinator(FreshnessCoordinator[SiteData]):
         self.last_valid_charger_telemetry_rx: datetime | None = None
         self.last_real_power_rx: datetime | None = None
         self.last_heartbeat_rx: datetime | None = None
+
+    def configure_meters(self, specs: list[MqttChannelSpec]) -> None:
+        """Compile site mappings once, from Dashboard discovery or the private snapshot."""
+        self.storage_measurements = StorageMeasurements.from_specs(specs)
+        self.submeters = build_submeters(specs)
+        self._meter_readings: dict[str, list[MeterReading]] = {}
+        for meter in self.submeters.values():
+            for reading in meter.readings.values():
+                self._meter_readings.setdefault(reading.topic, []).append(reading)
+        self._submeter_only_topics = self._meter_readings.keys() - {
+            spec.topic for spec in specs if spec.role not in ("submeter", "car_charger")
+        }
 
     @override
     async def _async_update_data(self) -> SiteData:
@@ -210,6 +225,11 @@ class SmappeeSiteCoordinator(FreshnessCoordinator[SiteData]):
         site = data.site
         accepted = result.site_fields if result is not None else set()
         changed = self.storage_measurements.apply(site, topic, payload, accepted)
+        for reading in self._meter_readings.get(topic, ()):
+            changed |= reading.apply(payload, accepted)
+        # A dedicated appliance topic may contain placeholder site totals.
+        if topic in self._submeter_only_topics:
+            return changed
         grid = idx_map.get("grid", {}) if idx_map else {}
         pv = idx_map.get("pv", {}) if idx_map else {}
         changed |= self._apply_site_group(
@@ -363,6 +383,11 @@ class SmappeeStationCoordinator(
         self._dashboard_refresh_lock = asyncio.Lock()
         self._dashboard_refresh_unsub: CALLBACK_TYPE | None = None
         self._dashboard_refresh_task: asyncio.Task | None = None
+        self._schedule_signals: dict[str, tuple[str | None, str | None, bool | None]] = {}
+        self._pending_schedules: set[str] = set()
+        self._schedule_refresh_unsub: CALLBACK_TYPE | None = None
+        self._schedule_refresh_task: asyncio.Task[None] | None = None
+        self._schedule_refresh_after = 0.0
         self._shutting_down = False
 
     @override
@@ -523,7 +548,11 @@ class SmappeeStationCoordinator(
         await super().async_shutdown()
         tasks = [
             task
-            for task in (self._dashboard_refresh_task, self._session_refresh_task)
+            for task in (
+                self._dashboard_refresh_task,
+                self._session_refresh_task,
+                self._schedule_refresh_task,
+            )
             if task is not None
         ]
         if tasks:
@@ -550,6 +579,12 @@ class SmappeeStationCoordinator(
         self._cancel_active_session_loop()
         self._cancel_final_session_refreshes()
         self._cancel_dashboard_refresh_timer()
+        self._pending_schedules.clear()
+        if self._schedule_refresh_unsub is not None:
+            self._schedule_refresh_unsub()
+            self._schedule_refresh_unsub = None
+        if self._schedule_refresh_task is not None:
+            self._schedule_refresh_task.cancel()
 
         task = self._dashboard_refresh_task
         if task is not None and not task.done():

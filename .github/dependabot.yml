@@ -19,17 +19,15 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Keep the minimum HA pair fixed. The latest pair and shared tools
+    # remain eligible for automatic updates.
+    exclude-paths:
+      - "requirements-test.txt"
     groups:
       python-dependencies:
         patterns:
           - "*"
     ignore:
-      # The test plugin pins one exact Home Assistant release. Bump both by hand,
-      # together, once a plugin release supports the newer Home Assistant.
+      # Keep the MQTT smoke test on the same minimum release.
       - dependency-name: "homeassistant"
-      - dependency-name: "pytest-homeassistant-custom-component"
-        update-types:
-          - "version-update:semver-major"
-          - "version-update:semver-minor"
-          - "version-update:semver-patch"
 

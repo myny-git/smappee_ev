@@ -25,6 +25,7 @@ from ..const import (
     MQTT_TRACKING_TYPE_RT_VALUES,
 )
 from ..helpers import anonymize_uuid
+from .output_mqtt import OutputSubscription, topic_shape
 
 _LOGGER = logging.getLogger(__name__)
 _TOPIC_SECRET_RE = re.compile(r"(servicelocation/)([^/]+)(/)")
@@ -51,6 +52,8 @@ def redact_mqtt_topic(topic: str) -> str:
 
         return f"{prefix}{anonymize_uuid(uuid)}{suffix}"
 
+    if "/outputmodule/" in topic:
+        return topic_shape(topic)
     return _DEVICE_TOPIC_SECRET_RE.sub(replacer, _TOPIC_SECRET_RE.sub(replacer, topic))
 
 
@@ -97,6 +100,8 @@ class SmappeeMqtt:
         self._mqtt_password = self._first_spec_attr("password") or service_location_uuid
 
         self._client: Client | None = None
+        self._output_handlers: dict[str, OutputSubscription] = {}
+        self._output_tasks: set[asyncio.Task[None]] = set()
         self._stop = asyncio.Event()
         self._start_task: asyncio.Task | None = None
         self._runner_task: asyncio.Task | None = None
@@ -152,8 +157,42 @@ class SmappeeMqtt:
         with suppress(asyncio.CancelledError):
             await asyncio.gather(task)
 
+    def register_output_topic(
+        self, serial: str, channel: dict[str, Any], handler: OutputSubscription
+    ) -> bool:
+        """Validate the exact Dashboard base before appending our subscription wildcard."""
+        topic = channel.get("name")
+        if (
+            not isinstance(topic, str)
+            or not re.fullmatch(r"[a-zA-Z0-9_-]+", serial)
+            or not re.fullmatch(r"servicelocation/[^/#+]+/outputmodule/[^/#+]+", topic)
+            or channel.get("protocol") != "MQTT"
+            or channel.get("userName", self._mqtt_username) != self._mqtt_username
+            or channel.get("password", self._mqtt_password) != self._mqtt_password
+            or not any(
+                topic == f"servicelocation/{slu}/outputmodule/{serial}" for slu in self._slus
+            )
+        ):
+            return False
+        self._output_handlers[topic] = handler
+        if self._client is not None and not self._stop.is_set():
+            task = asyncio.create_task(
+                handler.attach(self._client, topic), name="smappee-output-subscribe"
+            )
+            self._output_tasks.add(task)
+            task.add_done_callback(self._output_tasks.discard)
+        return True
+
+    def _dispatch_output(self, topic: str, raw: str) -> bool:
+        base = "/".join(topic.split("/", 4)[:4])
+        if handler := self._output_handlers.get(base):
+            handler.observe(topic, raw)
+            return True
+        return False
+
     async def _subscribe_all(self, client: Client) -> None:
         """(Re)subscribe all topics after connect/reconnect."""
+        outputs = list(self._output_handlers.items())
         topics: list[str] = []
         for spec in self._mqtt_specs:
             topic = self._spec_topic(spec)
@@ -173,6 +212,8 @@ class SmappeeMqtt:
         topics = list(dict.fromkeys(topics))
         for t in topics:
             await client.subscribe(t, qos=MQTT_QOS_AT_LEAST_ONCE)
+        for base, handler in outputs:
+            await handler.attach(client, base)
 
     def _notify_conn(self, up: bool) -> None:
         cb = self._on_conn
@@ -229,6 +270,8 @@ class SmappeeMqtt:
     def begin_shutdown(self) -> None:
         """Synchronously request MQTT shutdown from HA stop callbacks."""
         self._stop.set()
+        for subscription in self._output_tasks:
+            subscription.cancel()
         for task in (self._start_task, self._runner_task, self._track_task):
             if task is not None and not task.done():
                 task.cancel()
@@ -241,6 +284,24 @@ class SmappeeMqtt:
         _LOGGER.warning(
             "MQTT runner failed unexpectedly; reconnecting in %.0f s", backoff, exc_info=err
         )
+
+    def _dispatch_message(self, topic_str: str, payload: Any, payload_raw: str) -> None:
+        """Keep module diagnostics separate from charger and heartbeat routing."""
+        if topic_str.endswith(MQTT_HEARTBEAT_TOPIC_SUFFIX):
+            self._notify_conn(True)
+            try:
+                self._on_properties(
+                    topic_str,
+                    payload if isinstance(payload, dict) else {"raw": payload_raw},
+                )
+            except _ON_PROPERTIES_PARSE_ERRORS as err:
+                _LOGGER.debug("on_properties (heartbeat) raised: %s", err)
+            return
+
+        try:
+            self._on_properties(topic_str, payload)
+        except _ON_PROPERTIES_PARSE_ERRORS as err:
+            _LOGGER.warning("on_properties raised: %s", err)
 
     async def _runner_main(self, ssl_ctx: ssl.SSLContext) -> None:
         """Maintain connection with auto-reconnect."""
@@ -283,6 +344,8 @@ class SmappeeMqtt:
                                 msg.topic.value if hasattr(msg.topic, "value") else str(msg.topic)
                             )
                             payload_raw = self._to_text(msg.payload)
+                            if self._dispatch_output(topic_str, payload_raw):
+                                continue
                             _LOGGER.debug(
                                 "MQTT RX %s (%d bytes)",
                                 redact_mqtt_topic(topic_str),
@@ -308,23 +371,7 @@ class SmappeeMqtt:
                                 )
                                 continue
 
-                            if topic_str.endswith(MQTT_HEARTBEAT_TOPIC_SUFFIX):
-                                self._notify_conn(True)
-                                try:
-                                    self._on_properties(
-                                        topic_str,
-                                        payload
-                                        if isinstance(payload, dict)
-                                        else {"raw": payload_raw},
-                                    )
-                                except _ON_PROPERTIES_PARSE_ERRORS as err:
-                                    _LOGGER.debug("on_properties (heartbeat) raised: %s", err)
-                                continue
-
-                            try:
-                                self._on_properties(topic_str, payload)
-                            except _ON_PROPERTIES_PARSE_ERRORS as err:
-                                _LOGGER.warning("on_properties raised: %s", err)
+                            self._dispatch_message(topic_str, payload, payload_raw)
 
                 except asyncio.CancelledError:
                     break
@@ -397,6 +444,8 @@ class SmappeeMqtt:
     async def stop(self) -> None:
         """Stop loops and disconnect."""
         self.begin_shutdown()
+        if self._output_tasks:
+            await asyncio.gather(*self._output_tasks, return_exceptions=True)
         start_task = self._start_task
         if start_task is not None:
             await self._cancel_and_wait(start_task)

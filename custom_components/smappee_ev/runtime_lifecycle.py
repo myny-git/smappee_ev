@@ -26,6 +26,8 @@ def _begin_runtime_shutdown(rd: RuntimeData) -> None:
         remove()
     rd.cleanup_callbacks.clear()
     for site in rd.sites.values():
+        if site.output_coordinator is not None:
+            site.output_coordinator.stop()
         if site.site_coordinator is not None:
             site.site_coordinator.cancel_freshness_timer()
         for bucket in site.stations.values():
@@ -76,6 +78,8 @@ async def async_shutdown_runtime_resources(rd: RuntimeData) -> None:
     await async_shutdown_coordinator(rd.status_coordinator, "Status")
     for site in rd.sites.values():
         await async_shutdown_coordinator(site.site_coordinator, "Site")
+        if site.output_coordinator is not None:
+            await async_shutdown_coordinator(site.output_coordinator, "Output Module")
         for bucket in site.stations.values():
             await async_shutdown_coordinator(bucket.station_coordinator, "Station")
 

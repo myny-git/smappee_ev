@@ -10,11 +10,11 @@ import logging
 from typing import Any, Protocol, override
 
 from homeassistant.components.sensor import (
-    ATTR_LAST_RESET,
     RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorEntityStateAttribute,
     SensorExtraStoredData,
     SensorStateClass,
 )
@@ -24,8 +24,10 @@ from homeassistant.const import (
     UnitOfElectricPotential,
     UnitOfEnergy,
     UnitOfPower,
+    UnitOfReactivePower,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -34,6 +36,7 @@ from .api.device_handle import SmappeeDeviceHandle
 from .coordinator import SmappeeCoordinator, SmappeeSiteCoordinator
 from .coordinators.session_tracking import SESSION_EXPLICIT_MIN_REFRESH_INTERVAL
 from .coordinators.status import SmappeeStatusCoordinator
+from .coordinators.submeters import MeterReading, Submeter
 from .entity import (
     SmappeeConnectorEntity,
     SmappeeConnectorMqttEntity,
@@ -49,7 +52,14 @@ from .helpers import (
     safe_sum,
 )
 from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry
-from .models.state import ConnectorState, IntegrationData, SiteData, SiteState, StationState
+from .models.state import (
+    ChargingSchedule,
+    ConnectorState,
+    IntegrationData,
+    SiteData,
+    SiteState,
+    StationState,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,6 +97,10 @@ async def async_setup_entry(
             entities.append(StationPvCurrents(site_coord, None, sid_int, f"site-{sid}"))
 
         if isinstance(site_coord, SmappeeSiteCoordinator):
+            for meter in site_coord.submeters.values():
+                for reading in meter.readings.values():
+                    cls = SubmeterEnergy if reading.metric.startswith("energy_") else SubmeterSensor
+                    entities.append(cls(site_coord, sid_int, meter, reading))
             storage_metrics = site_coord.storage_measurements.metrics
             if "power" in storage_metrics:
                 entities.append(SiteBatteryPower(site_coord, sid_int))
@@ -110,6 +124,12 @@ async def async_setup_entry(
                 entities.append(SmappeeSupportGridSensor(coord, client, sid_int, st_uuid, cuuid))
                 entities.append(ConnEnergyImport(coord, client, sid_int, st_uuid, cuuid))
                 entities.append(SmappeeChargingStateSensor(coord, client, sid_int, st_uuid, cuuid))
+                entities.append(
+                    SmappeeSmartChargingScheduleSensor(coord, client, sid_int, st_uuid, cuuid)
+                )
+                entities.append(
+                    SmappeeStandardChargingScheduleSensor(coord, client, sid_int, st_uuid, cuuid)
+                )
                 entities.append(SmappeeEVCCStateSensor(coord, client, sid_int, st_uuid, cuuid))
                 entities.append(SmappeeEvseStatusSensor(coord, client, sid_int, st_uuid, cuuid))
                 entities.append(
@@ -489,6 +509,61 @@ class RestoredEnergyStationSensor(SmappeeSitePowerEntity, RestoreSensor):
     async def async_added_to_hass(self) -> None:
         await SmappeeSiteEntity.async_added_to_hass(self)
         await _async_restore_last_total_value(self)
+
+
+class SubmeterEntity(SmappeeSitePowerEntity[SmappeeSiteCoordinator]):
+    """One measurement belonging to an appliance device below the site."""
+
+    def __init__(
+        self, coordinator: SmappeeSiteCoordinator, sid: int, meter: Submeter, reading: MeterReading
+    ) -> None:
+        self._meter = meter
+        self._reading = reading
+        self._mqtt_field = reading.mqtt_field
+        self._attr_translation_key = reading.metric
+        self._attr_entity_registry_enabled_default = reading.metric in ("power", "energy_import")
+        super().__init__(coordinator, sid, unique_suffix=f"sensor:{reading.mqtt_field}")
+
+    @property
+    @override
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(identifiers={self._meter.identifier(self._sid)}, name=self._meter.name)
+
+
+class SubmeterEnergy(SubmeterEntity, RestoredEnergyStationSensor):
+    """Keep the same restore and meter reset policy as site energy counters."""
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        return self._total_increasing_value(self._reading.value)
+
+
+class SubmeterSensor(SubmeterEntity, SensorEntity):
+    """Live CT readings, with only total active power enabled by default."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self, coordinator: SmappeeSiteCoordinator, sid: int, meter: Submeter, reading: MeterReading
+    ) -> None:
+        super().__init__(coordinator, sid, meter, reading)
+        if reading.metric.startswith("power_factor_"):
+            self._attr_device_class = SensorDeviceClass.POWER_FACTOR
+        elif reading.metric.startswith("current_"):
+            self._attr_device_class = SensorDeviceClass.CURRENT
+            self._attr_native_unit_of_measurement = UnitOfElectricCurrent.AMPERE
+        elif reading.metric == "reactive_power":
+            self._attr_device_class = SensorDeviceClass.REACTIVE_POWER
+            self._attr_native_unit_of_measurement = UnitOfReactivePower.VOLT_AMPERE_REACTIVE
+        else:
+            self._attr_device_class = SensorDeviceClass.POWER
+            self._attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        return self._reading.value
 
 
 class RestoredEnergyConnectorSensor(SmappeeConnectorMqttEntity, RestoreSensor):
@@ -931,6 +1006,190 @@ class SmappeeChargingStateSensor(SmappeeConnectorMqttEntity, SensorEntity):
         return {"raw_status": value} if value is not None else None
 
 
+_SCHEDULE_DAYS = {
+    "MONDAY": (0,),
+    "TUESDAY": (1,),
+    "WEDNESDAY": (2,),
+    "THURSDAY": (3,),
+    "FRIDAY": (4,),
+    "SATURDAY": (5,),
+    "SUNDAY": (6,),
+    "WEEKDAY": (0, 1, 2, 3, 4),
+    "WEEKEND": (5, 6),
+}
+
+
+def _next_departure(schedules: list[ChargingSchedule], now: datetime) -> str | None:
+    """Prefer a Dashboard selection, otherwise rank recurring local wall times."""
+    best: tuple[int, str] | None = None
+    for schedule in schedules:
+        if schedule.active is False or schedule.upcoming is False:
+            continue
+        hours, minutes = schedule.departure_hours, schedule.departure_minutes
+        if hours is None or minutes is None:
+            continue
+        departure = f"{hours:02d}:{minutes:02d}"
+        if schedule.upcoming:
+            return departure
+        for day_type in schedule.day_types:
+            for weekday in _SCHEDULE_DAYS.get(day_type.upper(), ()):
+                days = (weekday - now.weekday()) % 7
+                if days == 0 and (hours, minutes) <= (now.hour, now.minute):
+                    days = 7
+                candidate = (days, departure)
+                if best is None or candidate < best:
+                    best = candidate
+    return best[1] if best else None
+
+
+def _schedule_counts(schedules: list[ChargingSchedule], enabled: bool | None) -> dict[str, object]:
+    return {
+        "enabled": enabled,
+        "schedule_count": len(schedules),
+        "enabled_schedule_count": sum(s.active is True for s in schedules),
+    }
+
+
+def _overnight(schedule: ChargingSchedule) -> bool | None:
+    start, end = schedule.operating_window_from, schedule.operating_window_to
+    return end < start if start and end else None
+
+
+def _next_standard(st: ConnectorState | None) -> ChargingSchedule | None:
+    """Only Smappee knows which window applies to the current session."""
+    if st is None or st.standard_schedules_enabled is not True:
+        return None
+    return next(
+        (
+            window
+            for window in st.standard_charging_schedules or []
+            if window.active is True
+            and window.upcoming is True
+            and window.operating_window_from
+            and window.operating_window_to
+        ),
+        None,
+    )
+
+
+class SmappeeStandardChargingScheduleSensor(SmappeeConnectorEntity, SensorEntity):
+    """Start of the upcoming Standard window, including overnight windows."""
+
+    _attr_translation_key = "standard_charging_schedule"
+    _unrecorded_attributes = frozenset({"schedules"})
+
+    def __init__(
+        self,
+        c: SmappeeCoordinator,
+        api: SmappeeDeviceHandle,
+        sid: int,
+        station_uuid: str,
+        uuid: str,
+    ) -> None:
+        super().__init__(
+            c, api, sid, station_uuid, uuid, unique_suffix="sensor:standard_charging_schedule"
+        )
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        window = _next_standard(self._conn_state)
+        return window.operating_window_from if window else None
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, object] | None:
+        st = self._conn_state
+        if st is None or st.standard_charging_schedules is None:
+            return None
+        window = _next_standard(st)
+        return {
+            **_schedule_counts(st.standard_charging_schedules, st.standard_schedules_enabled),
+            "next_start": window.operating_window_from if window else None,
+            "next_end": window.operating_window_to if window else None,
+            "next_days": window.day_types if window else [],
+            "overnight": _overnight(window) if window else None,
+            "schedules": [
+                {
+                    "days": item.day_types,
+                    "active": item.active,
+                    "start": item.operating_window_from,
+                    "end": item.operating_window_to,
+                    "upcoming": item is window,
+                    "overnight": _overnight(item),
+                }
+                for item in st.standard_charging_schedules
+            ],
+        }
+
+
+class SmappeeSmartChargingScheduleSensor(SmappeeConnectorEntity, SensorEntity):
+    """Read-only view of the smart-charging schedules set in the Smappee app.
+
+    The value is the departure time (HH:MM) of the next upcoming schedule;
+    every schedule with its target is in the attributes. The coordinator reads
+    Dashboard load management and the Smappee app manages changes (#287, #374).
+    """
+
+    _attr_translation_key = "smart_charging_schedule"
+    _unrecorded_attributes = frozenset({"schedules"})
+
+    def __init__(
+        self,
+        c: SmappeeCoordinator,
+        api: SmappeeDeviceHandle,
+        sid: int,
+        station_uuid: str,
+        uuid: str,
+    ) -> None:
+        SmappeeConnectorEntity.__init__(
+            self, c, api, sid, station_uuid, uuid, unique_suffix="sensor:smart_charging_schedule"
+        )
+        self.api_client = api
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        st = self._conn_state
+        if st is None or not st.charging_schedules or st.smart_schedules_enabled is False:
+            return None
+        return _next_departure(st.charging_schedules, dt_util.now())
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, object] | None:
+        st = self._conn_state
+        if st is None or st.charging_schedules is None:
+            return None
+        return {
+            **_schedule_counts(st.charging_schedules, st.smart_schedules_enabled),
+            "load_management_active": st.load_management_active,
+            "optimization_strategy": st.optimization_strategy,
+            "schedules": [
+                {
+                    "id": schedule.schedule_id,
+                    "active": schedule.active,
+                    "upcoming": schedule.upcoming,
+                    "day_types": schedule.day_types,
+                    "departure_time": (
+                        f"{schedule.departure_hours:02d}:{schedule.departure_minutes:02d}"
+                        if schedule.departure_hours is not None
+                        and schedule.departure_minutes is not None
+                        else None
+                    ),
+                    "operating_window_from": schedule.operating_window_from,
+                    "operating_window_to": schedule.operating_window_to,
+                    "optimisation_target": schedule.optimisation_target,
+                    "minimum_driving_range_km": schedule.minimum_driving_range_km,
+                    "maximum_additional_range_km": schedule.maximum_additional_range_km,
+                    "minimum_additional_kwh": schedule.minimum_additional_kwh,
+                    "minimum_target_soc": schedule.minimum_target_soc,
+                }
+                for schedule in st.charging_schedules
+            ],
+        }
+
+
 class SmappeeEVCCStateSensor(SmappeeConnectorMqttEntity, RestoreSensor):
     _unrecorded_attributes = frozenset({"measurement_received", "control_observation"})
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -1136,7 +1395,10 @@ def _newest_session(sessions: list[dict[str, Any]]) -> dict[str, Any]:
 class ConnectorSessionEnergySensor(SmappeeConnectorEntity, RestoreSensor):
     """Energy reported for the current or most recent cloud charging session."""
 
-    _unrecorded_attributes = frozenset({"session_queried_at"})
+    # The duration changes on every update while charging; keep it out of history.
+    _unrecorded_attributes = frozenset(
+        {"session_queried_at", "duration_minutes", "duration_formatted"}
+    )
 
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL
@@ -1172,7 +1434,9 @@ class ConnectorSessionEnergySensor(SmappeeConnectorEntity, RestoreSensor):
         last_data = await self.async_get_last_sensor_data()
         last_state = await self.async_get_last_state()
         energy = _coerce_float(last_data.native_value) if last_data else None
-        raw_reset = last_state.attributes.get(ATTR_LAST_RESET) if last_state else None
+        raw_reset = (
+            last_state.attributes.get(SensorEntityStateAttribute.LAST_RESET) if last_state else None
+        )
         last_reset = dt_util.parse_datetime(raw_reset) if isinstance(raw_reset, str) else None
         if energy is not None and last_reset is not None and self._reported_session is None:
             restored = {"energy": energy, "from": int(last_reset.timestamp() * 1000)}

@@ -7,8 +7,8 @@ import re
 
 from .api.discovery import MqttChannelSpec, parse_mqtt_channel_specs_from_highlevel
 from .api.mqtt_gateway import redact_mqtt_topic
+from .helpers import safe_str
 from .models.state import HighLevelConfigMap
-from .topology import safe_str
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,7 +43,15 @@ def split_highlevel_configs_by_scope(
         specs = parse_mqtt_channel_specs_from_highlevel(sid, cfg)
         if any(
             spec.role
-            in {"grid", "production", "storage", "consumption", "production_total", "always_on"}
+            in {
+                "grid",
+                "production",
+                "storage",
+                "submeter",
+                "consumption",
+                "production_total",
+                "always_on",
+            }
             for spec in specs
         ):
             site_configs[sid] = cfg

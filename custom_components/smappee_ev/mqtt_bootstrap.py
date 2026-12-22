@@ -17,7 +17,6 @@ from .api.device_handle import SmappeeDeviceHandle
 from .api.discovery import MqttChannelSpec
 from .const import CONF_USERNAME, DOMAIN, UPDATE_INTERVAL_DEFAULT
 from .coordinator import SmappeeSiteCoordinator, SmappeeStationCoordinator
-from .coordinators.storage import StorageMeasurements
 from .models.runtime_data import (
     RuntimeData,
     RuntimeMode,
@@ -160,6 +159,10 @@ def validate_snapshot(value: Any, entry: SmappeeEvConfigEntry) -> dict[str, Any]
         if not isinstance(specs, list) or not specs:
             raise ValueError("Missing MQTT channels")
         for spec in specs:
+            # Snapshots from before CT support have no meter identity.
+            if isinstance(spec, dict):
+                spec.setdefault("meter_id", None)
+                spec.setdefault("meter_name", None)
             _validate_fields(
                 spec,
                 {
@@ -170,6 +173,8 @@ def validate_snapshot(value: Any, entry: SmappeeEvConfigEntry) -> dict[str, Any]
                     "username": _TEXT,
                     "password": _TEXT,
                     "aspect_paths": [dict],
+                    "meter_id": _TEXT,
+                    "meter_name": _TEXT,
                 },
             )
             if not (spec["username"] and spec["password"]) and not spec["topic"].startswith(
@@ -292,7 +297,7 @@ async def async_load_snapshot(
     try:
         value = await bootstrap_store(hass, entry).async_load()
         return validate_snapshot(value, entry) if value is not None else None
-    except (OSError, ValueError, TypeError, KeyError, vol.Invalid):
+    except OSError, ValueError, TypeError, KeyError, vol.Invalid:
         _LOGGER.warning("Ignoring unavailable or invalid MQTT bootstrap snapshot")
         return None
 
@@ -304,7 +309,7 @@ async def async_save_snapshot(
     try:
         snapshot = snapshot_from_runtime(runtime, entry)
         await bootstrap_store(hass, entry).async_save(snapshot)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, vol.Invalid):
+    except OSError, ValueError, TypeError, KeyError, AttributeError, vol.Invalid:
         _LOGGER.warning("MQTT bootstrap snapshot could not be saved; retaining previous snapshot")
 
 
@@ -335,9 +340,8 @@ def build_cached_runtime(
             config_entry=entry,
         )
         site_coord.monitoring_only = True
-        site_coord.storage_measurements = StorageMeasurements.from_specs(
-            [MqttChannelSpec(**spec) for spec in saved_site["specs"]]
-        )
+        specs = [MqttChannelSpec(**spec) for spec in saved_site["specs"]]
+        site_coord.configure_meters(specs)
         object.__setattr__(site_coord, "update_interval", None)
         site_coord._power_index_maps_by_topic = saved_site["power_maps"]
         site_coord.async_set_updated_data(SiteData(site=SiteState(mqtt_connected=False)))
@@ -388,7 +392,6 @@ def build_cached_runtime(
                 )
             )
             bucket.station_coordinator = coord
-        specs = [MqttChannelSpec(**spec) for spec in saved_site["specs"]]
         mqtt = setup_mqtt(
             hass,
             site.site_uuid,

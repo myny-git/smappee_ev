@@ -4,8 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar, override
 
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers import device_registry as dr, update_coordinator
 
 from .const import DOMAIN, MANUFACTURER, MQTT_REAL_POWER_FRESHNESS_TIMEOUT
 from .coordinator import SmappeeCoordinator, SmappeeSiteCoordinator, SmappeeStationCoordinator
@@ -51,6 +50,8 @@ def _text_attr(obj: object, name: str) -> str | None:
 
 type SmappeeEntityCoordinator = SmappeeSiteCoordinator | SmappeeStationCoordinator
 CoordinatorT = TypeVar("CoordinatorT", bound=SmappeeEntityCoordinator)
+# Keep the runtime base explicit for CodeQL's import analysis (alert 119).
+CoordinatorEntity = update_coordinator.CoordinatorEntity
 
 
 def _utcnow() -> datetime:

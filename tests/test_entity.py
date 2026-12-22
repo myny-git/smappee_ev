@@ -213,10 +213,10 @@ async def test_recreated_entity_id_uses_user_device_name(hass, mock_coordinator)
 
         @property
         def device_info(self):
-            return {
-                "identifiers": {(DOMAIN, "connector:test")},
-                "name": "Smappee EV 5484125698 | Connector 1",
-            }
+            return dr.DeviceInfo(
+                identifiers={(DOMAIN, "connector:test")},
+                name="Smappee EV 5484125698 | Connector 1",
+            )
 
     entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)

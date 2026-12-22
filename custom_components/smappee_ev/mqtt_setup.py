@@ -15,7 +15,12 @@ from .api.discovery import MqttChannelSpec
 from .api.mqtt_gateway import SmappeeMqtt, redact_mqtt_topic
 from .const import MQTT_HEARTBEAT_TOPIC_SUFFIX, MQTT_RESYNC_MAX_PASSES, MQTT_RESYNC_MIN_INTERVAL
 from .coordinator import SmappeeSiteCoordinator, SmappeeStationCoordinator
-from .models.mqtt_diagnostics import MqttRouteDiagnosticTarget, MqttRoutingDiagnostics
+from .helpers import led_update_brightness
+from .models.mqtt_diagnostics import (
+    LedUpdateDiagnostic,
+    MqttRouteDiagnosticTarget,
+    MqttRoutingDiagnostics,
+)
 from .models.runtime_data import MqttRuntimeValue, SmappeeStationRuntime
 from .models.state import MqttPayload
 from .mqtt_specs import group_mqtt_specs_by_credentials
@@ -24,7 +29,7 @@ _LOGGER = logging.getLogger(__name__)
 
 MqttRouteTarget = SmappeeSiteCoordinator | SmappeeStationCoordinator
 
-_SITE_MEASUREMENT_ROLES = frozenset({"grid", "production", "storage"})
+_SITE_MEASUREMENT_ROLES = frozenset({"grid", "production", "storage", "submeter"})
 _SITE_AGGREGATE_ROLES = frozenset({"consumption", "production_total", "always_on"})
 _POWER_MEASUREMENT_FIELDS = frozenset(
     {
@@ -60,6 +65,21 @@ class MqttFreshnessState:
         """Record only heartbeats; a routed target records its own telemetry clocks."""
         if topic.endswith(MQTT_HEARTBEAT_TOPIC_SUFFIX):
             self.last_heartbeat_rx = now if now is not None else datetime.now(UTC)
+
+
+def _led_update_info(payload: MqttPayload, now: float) -> LedUpdateDiagnostic:
+    """Record the last LED update without retaining identifiers or the raw payload."""
+    props = payload.get("configurationPropertyValues")
+    count = len(props) if isinstance(props, list) else None
+    found, brightness = led_update_brightness(props)
+    return LedUpdateDiagnostic(
+        received_at=now,
+        device_uuid_present=bool(payload.get("deviceUUID")),
+        device_id_present=bool(payload.get("deviceId")),
+        configuration_property_count=count,
+        brightness_property_present=found,
+        brightness=brightness,
+    )
 
 
 def _diagnostic_targets(
@@ -182,6 +202,29 @@ def _topic_station_serial(topic: str) -> str | None:
     return value or None
 
 
+def _led_update_targets(
+    payload: MqttPayload, stations: dict[str, SmappeeStationRuntime]
+) -> list[MqttRouteTarget]:
+    """Deliver a controller update to exactly one known station or leave it unrouted."""
+    identifier = payload.get("deviceUUID") or payload.get("deviceId")
+    if isinstance(identifier, bool) or not isinstance(identifier, str | int):
+        return []
+    value = str(identifier).strip()
+    if not value:
+        return []
+    owners = [
+        station.station_coordinator
+        for station in stations.values()
+        if any(
+            value in {key, led.led_device_id, led.led_device_uuid}
+            for key, led in station.led_devices.items()
+        )
+    ]
+    if len(owners) != 1 or owners[0] is None:
+        return []
+    return [owners[0]]
+
+
 def _dynamic_mqtt_targets(
     topic: str,
     payload: MqttPayload,
@@ -191,6 +234,8 @@ def _dynamic_mqtt_targets(
     legacy_power: bool,
 ) -> list[MqttRouteTarget]:
     """Resolve wildcard device topics to only their owning coordinator."""
+    if "/etc/led/acledcontroller/" in topic and topic.endswith("/devices/updated"):
+        return _led_update_targets(payload, stations)
     if topic.endswith("/power") and legacy_power:
         targets: list[MqttRouteTarget] = []
         if site_coordinator is not None:
@@ -433,6 +478,8 @@ def setup_mqtt(  # noqa: C901 - setup keeps callback state in one closure
         routing_diagnostics.observed_routes[topic] = _diagnostic_targets(
             targets, site_coordinator, stations
         )
+        if "/etc/led/acledcontroller/" in topic and topic.endswith("/devices/updated"):
+            routing_diagnostics.led_updates[topic] = _led_update_info(payload, now)
         if targets:
             routing_diagnostics.routed_messages += 1
             routing_diagnostics.target_deliveries += len(targets)

@@ -59,8 +59,8 @@ class TestSmappeeMqtt:
 
         assert "site-uuid" not in redacted
         assert "aa6a3217-cc6a-44a8-8ff9-1ea67618ec15" not in redacted
-        assert "servicelocation/site****uuid/" in redacted
-        assert "devices/aa6a****ec15/property/chargingstate" in redacted
+        assert "servicelocation/sit****uid/" in redacted
+        assert "devices/aa6****c15/property/chargingstate" in redacted
 
     def test_redact_mqtt_topic_keeps_subscription_wildcards(self):
         topic = "servicelocation/site-uuid/etc/carcharger/acchargingcontroller/v1/devices/+/state"

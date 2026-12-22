@@ -12,7 +12,7 @@ from homeassistant.components.number import (
     NumberMode,
     RestoreNumber,
 )
-from homeassistant.const import PERCENTAGE, UnitOfElectricCurrent, UnitOfPower
+from homeassistant.const import UnitOfElectricCurrent, UnitOfPower, UnitOfRatio
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
@@ -465,7 +465,7 @@ class SmappeeMinSurplusPctNumber(SmappeeConnectorEntity, _BaseNumber):
             unique_suffix="number:min_surpluspct",
         )
         self.api_client = api_client
-        self._post_init(PERCENTAGE, 0, 100, 1)
+        self._post_init(UnitOfRatio.PERCENTAGE, 0, 100, 1)
 
     def _state(self) -> ConnectorState | None:
         data: IntegrationData | None = self.coordinator.data
@@ -542,7 +542,7 @@ class SmappeeCapacityMaximumPowerNumber(SmappeeSiteEntity[SmappeeCoordinator], _
             unique_suffix="number:capacity_maximum_power",
         )
         self._attr_unique_id = site_setting_unique_id(sid, "capacity_maximum_power")
-        self._post_init(UnitOfPower.KILO_WATT, 0, 10, 0.1)
+        self._post_init(UnitOfPower.KILO_WATT, 0, 25, 0.1)
 
     def _station_state(self) -> StationState | None:
         """Return the current station state."""
@@ -615,7 +615,7 @@ class SmappeeOverloadMaximumLoadNumber(SmappeeSiteEntity[SmappeeCoordinator], _B
             unique_suffix="number:overload_maximum_load",
         )
         self._attr_unique_id = site_setting_unique_id(sid, "overload_maximum_load")
-        self._post_init(UnitOfElectricCurrent.AMPERE, 0, 32, 1)
+        self._post_init(UnitOfElectricCurrent.AMPERE, 0, 80, 1)
 
     def _station_state(self) -> StationState | None:
         """Return the current station state."""

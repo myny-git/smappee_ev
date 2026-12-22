@@ -6,13 +6,14 @@ import asyncio
 from contextlib import suppress
 from dataclasses import dataclass, replace
 import logging
+from typing import Any
 
 from aiohttp import ClientError
 from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from ..api.device_handle import SmappeeDeviceHandle, SmartDeviceRequests
 from ..api.errors import SmappeeError
-from ..const import DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT
+from ..const import DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT, LED_BRIGHTNESS_PROPERTY
 from ..helpers import (
     anonymize_uuid,
     charging_session_paused,
@@ -22,9 +23,20 @@ from ..helpers import (
 )
 from ..models.state import ConnectorState, DashboardObject, StationState
 from .base import CoordinatorMixin
-from .power import to_int
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _dict_items(value: object) -> list[dict]:
+    """Return the object entries of an API list; null or malformed data yields none."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def _spec_name(prop: dict) -> object:
+    spec = prop.get("spec")
+    return spec.get("name") if isinstance(spec, dict) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,13 +223,10 @@ class StationApiMixin(CoordinatorMixin):
                 err = RuntimeError("smartdevice list request returned no data")
                 self._log_station_api_transition(False, err)
                 return StationState(led_brightness=led_brightness, api_available=False)
-            for dev in devices:
-                for prop in dev.get("configurationProperties", []):
-                    spec = prop.get("spec", {}) or {}
-                    if (
-                        spec.get("name")
-                        == "etc.smart.device.type.car.charger.led.config.brightness"
-                    ):
+            # Other smart devices at the location must not break the station update.
+            for dev in _dict_items(devices):
+                for prop in _dict_items(dev.get("configurationProperties")):
+                    if _spec_name(prop) == LED_BRIGHTNESS_PROPERTY:
                         val = dashboard_property_value(prop)
                         if val is not None:
                             with suppress(TypeError, ValueError):
@@ -250,10 +259,9 @@ class StationApiMixin(CoordinatorMixin):
         if data is None:
             raise RuntimeError(f"smartdevice fetch {client.smart_device_id} returned no data")
 
-        for prop in data.get("properties", []):
-            spec = prop.get("spec", {}) or {}
-            name = spec.get("name")
-            val = prop.get("value")
+        for prop in _dict_items(data.get("properties")):
+            name = _spec_name(prop)
+            val: Any = prop.get("value")
             if name == "chargingState":
                 session_state = val or session_state
                 if val and val != "Initialize":
@@ -262,9 +270,8 @@ class StationApiMixin(CoordinatorMixin):
                 with suppress(TypeError, ValueError):
                     selected_percentage = int(val)
 
-        for prop in data.get("configurationProperties", []):
-            spec = prop.get("spec", {}) or {}
-            name = spec.get("name")
+        for prop in _dict_items(data.get("configurationProperties")):
+            name = _spec_name(prop)
             val = dashboard_property_value(prop)
             if name == "etc.smart.device.type.car.charger.config.max.current":
                 with suppress(TypeError, ValueError):
@@ -278,7 +285,7 @@ class StationApiMixin(CoordinatorMixin):
                         min_surpluspct = int(val)
             elif name == "etc.smart.device.type.car.charger.config.max.gridassistanceamps":
                 with suppress(TypeError, ValueError):
-                    support_grid = to_int(val)
+                    support_grid = int(val)
 
         return ConnectorRestSnapshot(
             state=ConnectorState(
