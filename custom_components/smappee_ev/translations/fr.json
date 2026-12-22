@@ -110,6 +110,12 @@
     "connector_method_not_found": {
       "message": "Méthode connector {method_name} introuvable."
     },
+    "output_unavailable": {
+      "message": "Cette sortie est indisponible. Vérifiez son état dans le tableau de bord Smappee."
+    },
+    "output_unconfirmed": {
+      "message": "La commande de cette sortie n'a pas pu être confirmée. Vérifiez son état dans le tableau de bord Smappee."
+    },
     "connector_service_failed": {
       "message": "Service connector {method_name} échoué : {error}"
     },
@@ -279,6 +285,12 @@
   },
   "entity": {
     "binary_sensor": {
+      "standard_charging_schedules_enabled": {
+        "name": "Programmes de charge standard activés"
+      },
+      "smart_charging_schedules_enabled": {
+        "name": "Programmes de charge intelligente activés"
+      },
       "mqtt_connected": {
         "name": "MQTT connecté"
       },
@@ -358,6 +370,30 @@
       }
     },
     "sensor": {
+      "reactive_power": {
+        "name": "Puissance réactive"
+      },
+      "energy_export": {
+        "name": "Énergie exportée"
+      },
+      "power_l1": {
+        "name": "Puissance L1"
+      },
+      "power_factor_l1": {
+        "name": "Facteur de puissance L1"
+      },
+      "power_l2": {
+        "name": "Puissance L2"
+      },
+      "power_factor_l2": {
+        "name": "Facteur de puissance L2"
+      },
+      "power_l3": {
+        "name": "Puissance L3"
+      },
+      "power_factor_l3": {
+        "name": "Facteur de puissance L3"
+      },
       "battery_power": {
         "name": "Puissance de la batterie"
       },
@@ -451,6 +487,9 @@
           "stopped": "Arrêté",
           "smart": "Smart"
         }
+      },
+      "standard_charging_schedule": {
+        "name": "Programme de charge standard"
       },
       "smart_charging_schedule": {
         "name": "Programme de charge intelligent"

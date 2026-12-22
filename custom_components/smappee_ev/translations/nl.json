@@ -110,6 +110,12 @@
     "connector_method_not_found": {
       "message": "Connectormethode {method_name} niet gevonden."
     },
+    "output_unavailable": {
+      "message": "Deze uitgang is niet beschikbaar. Controleer de stand in het Smappee-dashboard."
+    },
+    "output_unconfirmed": {
+      "message": "De opdracht voor deze uitgang kon niet worden bevestigd. Controleer de stand in het Smappee-dashboard."
+    },
     "connector_service_failed": {
       "message": "Connectorservice {method_name} mislukt: {error}"
     },
@@ -279,6 +285,12 @@
   },
   "entity": {
     "binary_sensor": {
+      "standard_charging_schedules_enabled": {
+        "name": "Standaardlaadschema's ingeschakeld"
+      },
+      "smart_charging_schedules_enabled": {
+        "name": "Slimme laadschema's ingeschakeld"
+      },
       "mqtt_connected": {
         "name": "MQTT verbonden"
       },
@@ -358,6 +370,30 @@
       }
     },
     "sensor": {
+      "reactive_power": {
+        "name": "Blindvermogen"
+      },
+      "energy_export": {
+        "name": "Energie-export"
+      },
+      "power_l1": {
+        "name": "Vermogen L1"
+      },
+      "power_factor_l1": {
+        "name": "Arbeidsfactor L1"
+      },
+      "power_l2": {
+        "name": "Vermogen L2"
+      },
+      "power_factor_l2": {
+        "name": "Arbeidsfactor L2"
+      },
+      "power_l3": {
+        "name": "Vermogen L3"
+      },
+      "power_factor_l3": {
+        "name": "Arbeidsfactor L3"
+      },
       "battery_power": {
         "name": "Batterijvermogen"
       },
@@ -451,6 +487,9 @@
           "stopped": "Gestopt",
           "smart": "Smart"
         }
+      },
+      "standard_charging_schedule": {
+        "name": "Standaardlaadschema"
       },
       "smart_charging_schedule": {
         "name": "Slim laadschema"

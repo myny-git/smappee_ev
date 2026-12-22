@@ -146,7 +146,7 @@ async def test_platform_setup_accepts_typed_runtime_containers(hass: HomeAssista
 
     expectations = [
         (button, 5),
-        (binary_sensor, 2),  # MQTT connectivity + per-connector connectivity
+        (binary_sensor, 3),  # MQTT connectivity plus both connector schedule groups
         (light, 1),
         (number, 3),
         (select, 1),
@@ -158,6 +158,12 @@ async def test_platform_setup_accepts_typed_runtime_containers(hass: HomeAssista
 
         entities = async_add_entities.call_args.args[0]
         assert len(entities) == expected_count
+        if platform is binary_sensor:
+            assert {entity.translation_key for entity in entities} == {
+                "mqtt_connected",
+                "standard_charging_schedules_enabled",
+                "smart_charging_schedules_enabled",
+            }
 
     async_add_entities = MagicMock()
     await sensor.async_setup_entry(hass, entry, async_add_entities)
@@ -166,6 +172,8 @@ async def test_platform_setup_accepts_typed_runtime_containers(hass: HomeAssista
     assert sum(entity.translation_key == "always_on_power" for entity in entities) == 1
     assert sum(entity.translation_key == "grid_power" for entity in entities) == 1
     assert sum(isinstance(entity, ConnectorPowerSensor) for entity in entities) == 1
+    assert sum(entity.translation_key == "standard_charging_schedule" for entity in entities) == 1
+    assert sum(entity.translation_key == "smart_charging_schedule" for entity in entities) == 1
 
 
 class TestButtonPlatform:

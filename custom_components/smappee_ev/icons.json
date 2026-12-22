@@ -1,6 +1,12 @@
 {
   "entity": {
     "binary_sensor": {
+      "standard_charging_schedules_enabled": {
+        "default": "mdi:calendar-check"
+      },
+      "smart_charging_schedules_enabled": {
+        "default": "mdi:calendar-check"
+      },
       "mqtt_connected": {
         "default": "mdi:lan-connect"
       },
@@ -87,6 +93,9 @@
       },
       "charging_state": {
         "default": "mdi:ev-station"
+      },
+      "standard_charging_schedule": {
+        "default": "mdi:calendar-clock"
       },
       "smart_charging_schedule": {
         "default": "mdi:calendar-clock"

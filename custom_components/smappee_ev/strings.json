@@ -110,6 +110,12 @@
     "connector_method_not_found": {
       "message": "Connector method {method_name} not found."
     },
+    "output_unavailable": {
+      "message": "This output is unavailable. Check its state in the Smappee Dashboard."
+    },
+    "output_unconfirmed": {
+      "message": "The output command could not be confirmed. Check its state in the Smappee Dashboard."
+    },
     "connector_service_failed": {
       "message": "Connector service {method_name} failed: {error}"
     },
@@ -279,6 +285,12 @@
   },
   "entity": {
     "binary_sensor": {
+      "standard_charging_schedules_enabled": {
+        "name": "Standard charging schedules enabled"
+      },
+      "smart_charging_schedules_enabled": {
+        "name": "Smart charging schedules enabled"
+      },
       "mqtt_connected": {
         "name": "MQTT connected"
       },
@@ -358,6 +370,30 @@
       }
     },
     "sensor": {
+      "reactive_power": {
+        "name": "Reactive power"
+      },
+      "energy_export": {
+        "name": "Energy export"
+      },
+      "power_l1": {
+        "name": "Power L1"
+      },
+      "power_factor_l1": {
+        "name": "Power factor L1"
+      },
+      "power_l2": {
+        "name": "Power L2"
+      },
+      "power_factor_l2": {
+        "name": "Power factor L2"
+      },
+      "power_l3": {
+        "name": "Power L3"
+      },
+      "power_factor_l3": {
+        "name": "Power factor L3"
+      },
       "battery_power": {
         "name": "Battery power"
       },
@@ -451,6 +487,9 @@
           "stopped": "Stopped",
           "smart": "Smart"
         }
+      },
+      "standard_charging_schedule": {
+        "name": "Standard charging schedule"
       },
       "smart_charging_schedule": {
         "name": "Smart charging schedule"

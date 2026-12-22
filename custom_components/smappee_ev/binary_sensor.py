@@ -64,16 +64,21 @@ async def async_setup_entry(
             coord = first_bucket.station_coordinator if first_bucket else None
         if coord is not None:
             entities.append(SmappeeMqttConnectivity(coord, sid_int))
-
-        for st_uuid, bucket in site.stations.items():
-            station_coord: SmappeeCoordinator | None = bucket.station_coordinator
-            if station_coord is None:
+        for station_uuid, bucket in site.stations.items():
+            station = bucket.station_coordinator
+            if station is None:
                 continue
-            for cuuid, conn in bucket.connectors.items():
-                entities.append(
-                    SmappeeConnectorConnectivity(
-                        station_coord, conn.connector_client, sid_int, st_uuid, cuuid
+            for uuid, connector in bucket.connectors.items():
+                entities.extend(
+                    SmappeeSchedulesEnabled(
+                        station,
+                        connector.connector_client,
+                        sid_int,
+                        station_uuid,
+                        uuid,
+                        smart=smart,
                     )
+                    for smart in (False, True)
                 )
 
     async_add_entities(entities, False)
@@ -119,6 +124,35 @@ class SmappeeServiceStatusSensor(CoordinatorEntity[SmappeeStatusCoordinator], Bi
         return None if status is None else status != "ok"
 
 
+class SmappeeSchedulesEnabled(SmappeeConnectorEntity, BinarySensorEntity):
+    """The Dashboard group flag is independent of each schedule and the current mode."""
+
+    def __init__(
+        self,
+        coordinator: SmappeeCoordinator,
+        api: SmappeeDeviceHandle,
+        sid: int,
+        station_uuid: str,
+        uuid: str,
+        *,
+        smart: bool,
+    ) -> None:
+        self._smart = smart
+        key = "smart_charging_schedules_enabled" if smart else "standard_charging_schedules_enabled"
+        self._attr_translation_key = key
+        super().__init__(
+            coordinator, api, sid, station_uuid, uuid, unique_suffix=f"binary_sensor:{key}"
+        )
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        st = self._conn_state
+        if st is None:
+            return None
+        return st.smart_schedules_enabled if self._smart else st.standard_schedules_enabled
+
+
 class SmappeeMqttConnectivity(SmappeeSiteEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -162,72 +196,4 @@ class SmappeeMqttConnectivity(SmappeeSiteEntity, BinarySensorEntity):
             "station_uuid": self._station_uuid,
             "gateway_serial": getattr(self.coordinator, "gateway_serial", None),
             "site_uuid": getattr(self.coordinator, "site_uuid", None),
-        }
-
-
-class SmappeeConnectorConnectivity(SmappeeConnectorEntity, BinarySensorEntity):
-    """Per-connector online/offline state reported by Smappee (#339).
-
-    The value comes from the connector ``connectionStatus`` the coordinator
-    already receives over MQTT (``/state`` topic), with the Dashboard
-    car-charger payload as a set-if-empty fallback, so this adds no extra
-    API calls. Unknown until Smappee first reports a status, so a station
-    that has never reported is never shown as offline. Availability only
-    follows the coordinator: an offline station must read as off, not
-    unavailable.
-    """
-
-    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_translation_key = "connector_connected"
-
-    def __init__(
-        self,
-        coordinator: SmappeeCoordinator,
-        api: SmappeeDeviceHandle,
-        sid: int,
-        station_uuid: str,
-        connector_uuid: str,
-    ) -> None:
-        SmappeeConnectorEntity.__init__(
-            self,
-            coordinator,
-            api,
-            sid,
-            station_uuid,
-            connector_uuid,
-            unique_suffix="binary_sensor:connector_connected",
-        )
-        self.api_client = api
-
-    @property
-    @override
-    def available(self) -> bool:
-        return self._coordinator_available
-
-    @property
-    @override
-    def is_on(self) -> bool | None:
-        conn = self._conn_state
-        status = getattr(conn, "connection_status", None) if conn else None
-        if not status:
-            return None
-        normalized = str(status).strip().upper()
-        if normalized == "CONNECTED":
-            return True
-        if normalized == "DISCONNECTED":
-            return False
-        return None
-
-    @property
-    @override
-    def extra_state_attributes(self) -> dict[str, object] | None:
-        conn = self._conn_state
-        if conn is None:
-            return None
-        last_rx = getattr(self.coordinator, "last_connector_rx", {}).get(self.connector_uuid)
-        return {
-            "connection_status": getattr(conn, "connection_status", None),
-            "configuration_errors": list(getattr(conn, "configuration_errors", None) or []),
-            "last_telemetry": last_rx.isoformat() if last_rx is not None else None,
         }
