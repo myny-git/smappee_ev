@@ -9,11 +9,14 @@ import pytest
 
 from custom_components.smappee_ev import binary_sensor
 from custom_components.smappee_ev.api.device_handle import SmappeeDeviceHandle
-from custom_components.smappee_ev.binary_sensor import SmappeeMqttConnectivity
+from custom_components.smappee_ev.binary_sensor import (
+    SmappeeConnectorConnectivity,
+    SmappeeMqttConnectivity,
+)
 from custom_components.smappee_ev.coordinator import SmappeeCoordinator
 from custom_components.smappee_ev.models.runtime_data import RuntimeData
-from custom_components.smappee_ev.models.state import IntegrationData, StationState
-from tests.factories import make_site_runtime, make_station_runtime
+from custom_components.smappee_ev.models.state import ConnectorState, IntegrationData, StationState
+from tests.factories import make_connector_runtime, make_site_runtime, make_station_runtime
 
 
 @pytest.fixture
@@ -263,3 +266,73 @@ class TestSmappeeMqttConnectivity:
         ):
             result = binary_sensor._station_serial(mock_coordinator)
             assert result == "SERIAL123"
+
+
+def _connector_entity(mock_coordinator, mock_api_client, status):
+    conn = ConnectorState(connector_number=1)
+    conn.connection_status = status
+    mock_coordinator.data.connectors = {"conn_uuid_1": conn}
+    mock_coordinator.last_connector_rx = {}
+    return SmappeeConnectorConnectivity(
+        mock_coordinator, mock_api_client, 12345, "station_uuid_123", "conn_uuid_1"
+    )
+
+
+def test_connector_connectivity_on_when_connected(mock_coordinator, mock_api_client):
+    entity = _connector_entity(mock_coordinator, mock_api_client, "CONNECTED")
+
+    assert entity.is_on is True
+    assert entity.device_class is BinarySensorDeviceClass.CONNECTIVITY
+    assert entity.entity_category is EntityCategory.DIAGNOSTIC
+
+
+def test_connector_connectivity_off_when_disconnected(mock_coordinator, mock_api_client):
+    entity = _connector_entity(mock_coordinator, mock_api_client, "DISCONNECTED")
+
+    assert entity.is_on is False
+    # An offline station reads as off, not unavailable.
+    assert entity.available is True
+
+
+def test_connector_connectivity_unknown_until_reported(mock_coordinator, mock_api_client):
+    entity = _connector_entity(mock_coordinator, mock_api_client, None)
+
+    assert entity.is_on is None
+    assert entity.extra_state_attributes == {
+        "connection_status": None,
+        "configuration_errors": [],
+        "last_telemetry": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_setup_entry_adds_connector_connectivity(hass, mock_config_entry, mock_coordinator):
+    """Setup adds one connectivity sensor per connector (#339)."""
+    site = next(iter(mock_config_entry.runtime_data.sites.values()))
+    bucket = next(iter(site.stations.values()))
+    bucket.connectors = {"conn_uuid_1": make_connector_runtime(connector_key="conn_uuid_1")}
+    async_add_entities = MagicMock()
+
+    await binary_sensor.async_setup_entry(hass, mock_config_entry, async_add_entities)
+
+    entities = async_add_entities.call_args[0][0]
+    assert [type(e).__name__ for e in entities] == [
+        "SmappeeMqttConnectivity",
+        "SmappeeSchedulesEnabled",
+        "SmappeeSchedulesEnabled",
+        "SmappeeConnectorConnectivity",
+    ]
+
+
+def test_connector_connectivity_attributes(mock_coordinator, mock_api_client):
+    from datetime import UTC, datetime
+
+    entity = _connector_entity(mock_coordinator, mock_api_client, "CONNECTED")
+    mock_coordinator.last_connector_rx = {"conn_uuid_1": datetime(2026, 12, 17, tzinfo=UTC)}
+    mock_coordinator.data.connectors["conn_uuid_1"].configuration_errors = ["E1"]
+
+    assert entity.extra_state_attributes == {
+        "connection_status": "CONNECTED",
+        "configuration_errors": ["E1"],
+        "last_telemetry": "2026-12-17T00:00:00+00:00",
+    }
