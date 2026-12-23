@@ -46,7 +46,8 @@ def test_diagnostics_small_helpers_are_stable_and_defensive():
     assert _obfuscate("") is None
     assert _obfuscate("A") == "***"
     assert _obfuscate("AB") == "A***"
-    assert _obfuscate(6220000001) == "6220***"
+    assert _obfuscate(6220000001) == "622***01"
+    assert _obfuscate(620000001) == "6200***"
     assert _obfuscate("CARCHARGER-0001") == "CARC***"
     assert _obfuscate("00000000-0000-4000-8000-0000000000ab") == "0000...00ab"
     assert _safe_len(123) == 0

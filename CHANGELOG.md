@@ -15,8 +15,8 @@ This release hides more of your serial numbers in diagnostics and logs.
 
 ### Privacy
 
-- Show only the first four digits of serial numbers in diagnostics and logs.
-  Earlier versions also showed the last digits, which left few possibilities.
+- Show only the first three and last two digits of serial numbers in
+  diagnostics and logs. Diagnostics previously showed eight of the ten digits.
   Other device identifiers in diagnostics also hide their last characters.
   UUIDs in diagnostics keep their first and last four characters.
 

@@ -610,7 +610,7 @@ def anonymize_uuid(uuid: str | None) -> str:
     if not uuid or len(uuid) < 8:
         return "****"
     if uuid.isdecimal():
-        # A serial has only ten digits, so its last digits must stay hidden.
-        return f"{uuid[:4]}****"
+        # Serials have ten digits. Keep at least five of them hidden.
+        return f"{uuid[:3]}****{uuid[-2:]}" if len(uuid) >= 10 else "****"
 
     return f"{uuid[:3]}****{uuid[-3:]}"

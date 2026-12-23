@@ -87,9 +87,10 @@ _UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNOREC
 
 
 def _obfuscate(value: object) -> str | None:
-    """Show both ends of a UUID, but only the start of guessable identifiers.
+    """Show both ends of UUIDs and serials, but only the start of other identifiers.
 
-    Serial numbers have ten digits. Showing both ends would leave few options.
+    Serial numbers have ten digits. Keep five hidden, but show the last two to
+    tell chargers from the same series apart.
     """
     if value is None:
         return None
@@ -100,6 +101,8 @@ def _obfuscate(value: object) -> str | None:
         return f"{text[:4]}...{text[-4:]}"
     if len(text) <= 8:
         return f"{text[:1]}***" if len(text) > 1 else "***"
+    if text.isdecimal() and len(text) >= 10:
+        return f"{text[:3]}***{text[-2:]}"
     return f"{text[:4]}***"
 
 

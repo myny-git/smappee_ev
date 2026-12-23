@@ -41,13 +41,14 @@ Your report helps add support for more Smappee hardware.
 2. Under **Settings → Devices & services → Smappee EV**, open the entry's menu
    and select **Download diagnostics**.
 3. Review the file, because both channels are public. Serial numbers show only
-   their first four digits. Share it on
+   their first three and last two digits. Share it on
    [GitHub Discussions](https://github.com/myny-git/smappee_ev/discussions) or
    [Discord][discord-url] with a short list of your Smappee hardware.
 
 ## What's new in 2026.12.4
 
-- Diagnostics and logs show only the first four digits of serial numbers.
+- Diagnostics and logs show only the first three and last two digits of serial
+  numbers.
   Use this version if you want to share a report.
 
 ## What's new in 2026.12.3
