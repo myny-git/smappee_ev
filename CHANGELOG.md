@@ -9,6 +9,33 @@ where the bug report, testing notes or design discussion can be found.
 
 ## [Unreleased]
 
+## [2026.12.3] - 2026-12-23
+
+This release improves Output Module login handling and expands diagnostics
+to prepare support for more Smappee hardware.
+
+### Privacy
+
+- Removed the `site_uuid` attribute from the MQTT connectivity binary sensor.
+  Smappee can use this UUID as an MQTT credential. Update any templates or
+  automations that read the attribute. Existing history may still contain it.
+
+### Output Module
+
+- Make switches unavailable immediately and request reauthentication when the
+  Dashboard rejects the login. Reads stop until the integration reloads.
+- Report an error when a login failure prevents a command from being sent or
+  verified, including commands waiting for another output.
+
+### Diagnostics
+
+- List all service locations in the account, including those without a charger,
+  with their available grid, solar, battery and submeter measurements.
+- Recognise Comfort Plugs, Smappee Switches, gas and water meters and BESS
+  devices. This adds no entities or periodic requests.
+- Count unrecognised configuration entries and report which battery
+  state-of-charge fields are present, without their values.
+
 ## [2026.12.2] - 2026-12-22
 
 This release adds Output Module switches, CT submeter sensors and Standard

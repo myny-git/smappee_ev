@@ -241,7 +241,8 @@ class TestSmappeeMqttConnectivity:
         assert entity.is_on is False
 
     def test_extra_state_attributes(self, mock_coordinator, mock_api_client):
-        """Test extra_state_attributes property."""
+        """Keep the site UUID private because it can serve as MQTT credentials."""
+        mock_coordinator.site_uuid = "private-site-uuid"
         entity = SmappeeMqttConnectivity(
             coordinator=mock_coordinator,
             api_client=mock_api_client,
@@ -255,6 +256,8 @@ class TestSmappeeMqttConnectivity:
         assert attrs["service_location_id"] == 12345
         assert attrs["station_serial"] == "SERIAL123"
         assert attrs["station_uuid"] == "station_uuid_123"
+        assert "site_uuid" not in attrs
+        assert mock_coordinator.site_uuid not in attrs.values()
 
     def test_station_serial_helper(self, mock_coordinator):
         """Test _station_serial helper function."""

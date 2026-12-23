@@ -9,7 +9,13 @@ from custom_components.smappee_ev.api.dashboard_client import (
     DashboardRequestStats,
     SmappeeDashboardClient,
 )
-from custom_components.smappee_ev.api.errors import SmappeeError, SmappeeRateLimitError
+from custom_components.smappee_ev.api.errors import (
+    SmappeeAuthenticationError,
+    SmappeeAuthorizationError,
+    SmappeeError,
+    SmappeeMaintenanceError,
+    SmappeeRateLimitError,
+)
 from custom_components.smappee_ev.device_diagnostics import (
     async_device_inventory,
     gateway_type,
@@ -37,6 +43,191 @@ from tests.factories import (
 )
 
 BRIGHTNESS = "etc.smart.device.type.car.charger.led.config.brightness"
+
+
+def _location_client(locations):
+    client = MagicMock(spec=SmappeeDashboardClient)
+    client.monitoring_only = False
+    client.async_get_service_locations_full_details = AsyncMock(return_value=locations)
+    client.async_get_smart_devices = AsyncMock(return_value=[])
+    client.async_get_controllable_nodes = AsyncMock(return_value=[])
+    client.async_get_location_devices = AsyncMock(return_value=[])
+    return client
+
+
+@pytest.mark.asyncio
+async def test_account_inventory_includes_skipped_locations_without_registering_them(hass):
+    client = _location_client(
+        [
+            {"id": 982002, "parentId": 982001, "chargingStations": [{"serial": "private"}]},
+            {"id": 982001, "deviceType": "GENIUS"},
+            {
+                "serviceLocationId": "982003",
+                "name": "private",
+                "serviceLocationUuid": "private-uuid",
+                "gateways": [{"role": "MAIN", "deviceType": "ETHERNET_CONNECT"}],
+            },
+            {"locationId": 982004, "type": "PRIVATE"},
+            {"locationId": 982004, "type": "PRIVATE"},
+            {"id": True},
+            {"id": -1},
+            None,
+        ]
+    )
+    channel = {
+        "protocol": "MQTT",
+        "name": "servicelocation/private-uuid/power",
+        "password": "private-password",
+        "aspectPaths": [{"path": "$.activePowerData[7]"}],
+    }
+    meter = {"type": "APPLIANCE", "id": 982099, "updateChannels": {"activePower": channel}}
+    site = make_site_runtime(
+        site_location_id=982001,
+        control_location_ids=[982002],
+        highlevel_configs={
+            982001: {"updateSpecs": {"consumption": {"channel": channel}}},
+            982002: {"measurements": [dict(meter, category="CAR_CHARGER")]},
+        },
+    )
+    runtime = make_runtime_data(dashboard=client, sites={982001: site})
+    client.async_get_highlevel_configuration = AsyncMock(
+        side_effect=[
+            {
+                "measurements": [dict(meter, type=t) for t in ("GRID", "PRODUCTION", "STORAGE")]
+                + [meter, meter]
+            },
+            TimeoutError("private"),
+        ]
+    )
+    with patch(
+        "custom_components.smappee_ev.diagnostics.async_get_integration", new_callable=AsyncMock
+    ):
+        report = await async_get_config_entry_diagnostics(
+            hass, make_config_entry(runtime_data=runtime)
+        )
+    locations = report["service_locations"]
+    assert locations["available"]
+    assert locations["count"] == 4
+    parent, child, standalone, missing = locations["items"]
+    assert parent["location_alias"] == "account_location_1"
+    assert report["sites_detail"][0]["smart_devices"][0]["location_alias"] == "location_1"
+    assert parent["in_runtime"]
+    assert not parent["charging_station_present"]
+    assert parent["configuration_source"] == "cached"
+    assert parent["energy_monitoring_supported"] is True
+    assert child["in_runtime"]
+    assert child["charging_station_present"]
+    assert child["parent_location_alias"] == parent["location_alias"]
+    assert child["energy_monitoring_supported"] is False
+    assert child["submeter_count"] == 0
+    assert standalone == {
+        "location_alias": "account_location_3",
+        "parent_location_alias": None,
+        "in_runtime": False,
+        "gateway_type": "ETHERNET_CONNECT",
+        "charging_station_present": False,
+        "configuration_source": "dashboard",
+        "grid_present": True,
+        "production_present": True,
+        "storage_present": True,
+        "submeter_count": 1,
+        "energy_monitoring_supported": True,
+    }
+    assert missing["configuration_source"] == "unavailable"
+    assert missing["grid_present"] is missing["energy_monitoring_supported"] is None
+    assert missing["submeter_count"] is None
+    assert report["meta"]["service_locations_total"] == 1
+    assert list(runtime.sites) == [982001]
+    client.async_get_service_locations_full_details.assert_awaited_once_with()
+    assert client.async_get_highlevel_configuration.await_args_list == [call(982003), call(982004)]
+    assert client.async_get_location_devices.await_args_list == [call(982001), call(982002)]
+    for secret in ("private", "98200", "982099", "activepowerdata", "password"):
+        assert secret not in json.dumps(locations).lower()
+
+
+@pytest.mark.asyncio
+async def test_location_inventory_distinguishes_empty_invalid_and_usable_mappings():
+    client = _location_client([{"id": i} for i in range(1, 8)])
+    channel = {"protocol": "MQTT", "name": "private", "aspectPaths": [{"path": "$.channelData[0]"}]}
+    grid = {"type": "GRID", "updateChannels": {"activePower": channel}}
+    client.async_get_highlevel_configuration = AsyncMock(
+        side_effect=[
+            {"measurements": []},
+            {"measurements": [{"type": "GRID"}]},
+            {"measurements": [grid]},
+            {"measurements": [dict(grid, type="STORAGE")]},
+            {"measurements": "invalid"},
+            {"measurements": [{"type": "GRID", "actuals": 123}]},
+            {"measurements": [None]},
+        ]
+    )
+    report = {}
+    await async_device_inventory(make_runtime_data(dashboard=client), service_locations=report)
+    assert [item["energy_monitoring_supported"] for item in report["items"]] == [
+        False,
+        False,
+        True,
+        True,
+        None,
+        None,
+        None,
+    ]
+    assert report["items"][1]["grid_present"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload", [None, [], [{"id": "invalid"}], TimeoutError(), SmappeeAuthorizationError()]
+)
+async def test_location_inventory_keeps_runtime_devices_when_list_is_unavailable(payload):
+    client = _location_client([])
+    client.async_get_service_locations_full_details.side_effect = [payload]
+    runtime = make_runtime_data(dashboard=client, sites={1: make_site_runtime(site_location_id=1)})
+    report = {"available": False}
+    inventory = await async_device_inventory(runtime, service_locations=report)
+    assert inventory[1]["available"]
+    assert inventory[1]["hardware_devices"]["available"]
+    assert inventory[1]["controllable_nodes"]["available"]
+    client.async_get_service_locations_full_details.assert_awaited_once_with()
+    if payload == []:
+        assert report == {"available": True, "count": 0, "items": []}
+    else:
+        assert report == {"available": False}
+    client.async_get_highlevel_configuration.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure", [SmappeeAuthenticationError(), SmappeeRateLimitError(), SmappeeMaintenanceError()]
+)
+async def test_location_list_account_failure_stops_device_requests(failure):
+    client = _location_client([])
+    client.async_get_service_locations_full_details.side_effect = failure
+    runtime = make_runtime_data(dashboard=client, sites={1: make_site_runtime(site_location_id=1)})
+    report = {"available": False}
+    assert await async_device_inventory(runtime, service_locations=report) == {}
+    assert report == {"available": False}
+    client.async_get_smart_devices.assert_not_awaited()
+    client.async_get_controllable_nodes.assert_not_awaited()
+    client.async_get_location_devices.assert_not_awaited()
+    client.async_get_highlevel_configuration.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [SmappeeAuthenticationError(), SmappeeRateLimitError()])
+async def test_location_inventory_stops_requests_but_keeps_all_location_aliases(failure):
+    client = _location_client([{"id": 1}, {"id": 2}, {"id": 3}])
+    client.async_get_highlevel_configuration = AsyncMock(
+        side_effect=[{"measurements": []}, failure]
+    )
+    report = {}
+    await async_device_inventory(make_runtime_data(dashboard=client), service_locations=report)
+    assert client.async_get_highlevel_configuration.await_args_list == [call(1), call(2)]
+    assert [item["configuration_source"] for item in report["items"]] == [
+        "dashboard",
+        "unavailable",
+        "unavailable",
+    ]
 
 
 @pytest.mark.asyncio
@@ -139,13 +330,14 @@ async def test_device_inventory_skips_offline_and_stopping_and_handles_missing_d
         api=client, sites={1: site, 2: make_site_runtime(site_location_id=2)}
     )
     client.monitoring_only = True
-    assert await async_device_inventory(runtime) == {}
+    assert await async_device_inventory(runtime, service_locations={}) == {}
     client.monitoring_only = False
     runtime.mode = RuntimeMode.MQTT_ONLY
-    assert await async_device_inventory(runtime) == {}
+    assert await async_device_inventory(runtime, service_locations={}) == {}
     runtime.mode = RuntimeMode.NORMAL
     runtime.stopping = True
-    assert await async_device_inventory(runtime) == {}
+    assert await async_device_inventory(runtime, service_locations={}) == {}
+    client.async_get_service_locations_full_details.assert_not_awaited()
     client.async_get_smart_devices.assert_not_awaited()
     runtime.stopping = False
     inventory = await async_device_inventory(runtime)
@@ -457,6 +649,208 @@ async def test_location_inventory_joins_hardware_and_keeps_each_output_private(h
     ).lower()
     for secret in ("private", "123456", "234567", "345678", "789012"):
         assert secret not in public
+
+
+@pytest.mark.asyncio
+async def test_controllable_discovery_filters_state_options_and_labels():
+    client = MagicMock(spec=SmappeeDashboardClient)
+    client.monitoring_only = False
+    client.async_get_smart_devices = AsyncMock(
+        return_value=[{"type": {"name": "etc.smart.device.type.comfort.plug"}}]
+    )
+    client.async_get_controllable_nodes = AsyncMock(
+        return_value=[
+            {
+                "nodeType": "ComfortPlug",
+                "state": "ON_ON",
+                "states": [
+                    {"id": "ON_ON", "current": True},
+                    {"id": "OFF_OFF", "current": False},
+                    {"id": "private-id", "current": True},
+                    None,
+                ],
+                "connectionState": "private-state",
+                "duration": 456789,
+                "stateUpdateChannel": {"password": "private-password"},
+            },
+            {
+                "actuatorType": "SWITCH",
+                "current": "OFF_OFF",
+                "stateOptions": {"on": {}, "off": {}, "private": {"current": True}},
+                "configurations": [
+                    {"id": "private-on", "name": "ON", "current": False},
+                    {"id": "private-off", "name": "OFF", "current": True},
+                    {"name": "private-label", "current": True},
+                ],
+            },
+            {"device": {"type": "INFINITY_OUTPUT_MODULE"}, "states": ["ON", "private"]},
+            {"name": "Comfort Plug", "stateOptions": "private", "current": "private"},
+        ]
+    )
+    client.async_get_location_devices = AsyncMock(return_value=[])
+    runtime = make_runtime_data(dashboard=client, sites={1: make_site_runtime(site_location_id=1)})
+    location = (await async_device_inventory(runtime))[1]
+    assert location["devices"][0]["detected_type"] == "COMFORT_PLUG"
+    plug, switch, module, unknown = location["controllable_nodes"]["items"]
+    assert plug["detected_type"] == "COMFORT_PLUG"
+    assert plug["state"] == "ON_ON"
+    assert plug["states"] == {"count": 4, "codes": ["OFF_OFF", "ON_ON"], "current": ["ON_ON"]}
+    assert {"connectionState", "duration"} <= set(plug["fields_present"])
+    assert switch["detected_type"] == "SWITCH"
+    assert switch["current"] == "OFF_OFF"
+    assert switch["stateOptions"] == {"count": 3, "codes": ["OFF", "ON"], "current": []}
+    assert "configurations" in switch["fields_present"]
+    assert switch["other_field_count"] == 0
+    assert switch["configurations"] == {"count": 3, "codes": ["OFF", "ON"], "current": ["OFF"]}
+    assert module["device"]["detected_type"] == "INFINITY_OUTPUT_MODULE"
+    assert module["states"]["codes"] == ["ON"]
+    assert "detected_type" not in unknown
+    assert "stateOptions" not in unknown
+    assert "current" not in unknown
+    assert "private" not in json.dumps(location)
+    assert "456789" not in json.dumps(location)
+    client.async_get_controllable_nodes.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
+async def test_meter_discovery_reports_channel_types_without_readings(hass):
+    channels = [
+        None,
+        {"type": "gas", "uom": "m³", "value": 456789, "name": "private"},
+        {"type": "water", "unit": "private", "id": 456789},
+        {"type": "OTHER", "name": "gas"},
+    ]
+    site = make_site_runtime(
+        site_location_id=1,
+        control_location_ids=[2],
+        highlevel_configs={
+            1: {
+                "sensors": [{"channels": channels, "serialNumber": "private"}],
+                "measurements": [{"type": "STORAGE"}, {"type": "WATER_METER"}],
+            },
+            2: {"actuators": [None, {"type": "SWITCH"}], "sensors": "private"},
+        },
+    )
+    client = MagicMock(spec=SmappeeDashboardClient)
+    client.monitoring_only = False
+    client.async_get_smart_devices = AsyncMock(return_value=[])
+    client.async_get_controllable_nodes = AsyncMock(return_value=[])
+    client.async_get_location_devices = AsyncMock(
+        side_effect=[
+            [{"type": "GAS_WATER", "channels": channels}, {"type": "BESS", "soc": "private"}],
+            [],
+        ]
+    )
+    runtime = make_runtime_data(dashboard=client, sites={1: site})
+    with patch(
+        "custom_components.smappee_ev.diagnostics.async_get_integration", new_callable=AsyncMock
+    ):
+        report = await async_get_config_entry_diagnostics(
+            hass, make_config_entry(runtime_data=runtime)
+        )
+    parent, child = report["sites_detail"][0]["smart_devices"]
+    meter, battery = parent["hardware_devices"]["items"]
+    assert meter["detected_type"] == "GAS_WATER"
+    assert meter["meter_channels"] == [
+        {"index": 1, "type": "GAS", "unit": "m³"},
+        {"index": 2, "type": "WATER"},
+    ]
+    assert battery["detected_type"] == "BESS"
+    assert battery["soc_fields_present"] == ["soc"]
+    assert parent["configured_devices"]["items"] == [
+        {"source": "sensors", "index": 0, "meter_channels": meter["meter_channels"]},
+        {"source": "measurements", "index": 1, "detected_type": "WATER"},
+    ]
+    assert child["configured_devices"]["items"] == [
+        {"source": "actuators", "index": 1, "detected_type": "SWITCH"}
+    ]
+    assert child["configured_devices"]["sources"]["sensors"] == {"available": False}
+    assert child["configured_devices"]["sources"]["actuators"] == {
+        "available": True,
+        "count": 2,
+        "unrecognised_count": 1,
+    }
+    for secret in ("private", "456789"):
+        assert secret not in json.dumps([parent, child])
+    assert client.async_get_location_devices.await_args_list == [call(1), call(2)]
+
+
+@pytest.mark.asyncio
+async def test_configured_devices_distinguish_missing_empty_and_unknown_sources(hass):
+    site = make_site_runtime(
+        site_location_id=1,
+        control_location_ids=[2, 3],
+        highlevel_configs={
+            1: {
+                "sensors": [{"type": "PULSE", "name": "private"}],
+                "actuators": [],
+                "measurements": [{"type": "STORAGE", "value": "private"}],
+            }
+        },
+    )
+    client = _location_client([{"id": 1}, {"id": 2}, {"id": 3}])
+    client.async_get_highlevel_configuration = AsyncMock(
+        side_effect=[None, {"sensors": [{"type": "BESS", "stateOfCharge": "private"}]}]
+    )
+    runtime = make_runtime_data(dashboard=client, sites={1: site})
+    with patch(
+        "custom_components.smappee_ev.diagnostics.async_get_integration", new_callable=AsyncMock
+    ):
+        report = await async_get_config_entry_diagnostics(
+            hass, make_config_entry(runtime_data=runtime)
+        )
+    cached, missing, fetched = [
+        row["configured_devices"] for row in report["sites_detail"][0]["smart_devices"]
+    ]
+    assert cached == {
+        "available": True,
+        "items": [],
+        "sources": {
+            "sensors": {"available": True, "count": 1, "unrecognised_count": 1},
+            "actuators": {"available": True, "count": 0, "unrecognised_count": 0},
+            "measurements": {"available": True, "count": 1, "unrecognised_count": 1},
+        },
+    }
+    assert missing == {"available": False}
+    assert fetched["available"]
+    assert fetched["items"] == [
+        {
+            "source": "sensors",
+            "index": 0,
+            "detected_type": "BESS",
+            "soc_fields_present": ["stateOfCharge"],
+        }
+    ]
+    assert fetched["sources"]["sensors"]["unrecognised_count"] == 0
+    assert client.async_get_highlevel_configuration.await_args_list == [call(2), call(3)]
+    assert list(site.highlevel_configs) == [1]
+    assert "private" not in json.dumps([cached, fetched])
+
+
+def test_bess_reports_only_recognised_soc_field_names():
+    rows = module_inventory(
+        {
+            "modules": [
+                {"type": "BESS", "SoC": 0, "stateOfCharge": None},
+                {
+                    "type": "BESS",
+                    "properties": [
+                        {"spec": {"name": "etc.smart.device.type.bess.soc"}, "value": "private"},
+                        {"name": "stateOfCharge", "value": 876543},
+                    ],
+                },
+                {"type": "BESS", "private": 876543},
+                {"type": "CARCHARGER", "soc": "private"},
+            ]
+        }
+    )["items"]
+    assert (
+        rows[0]["soc_fields_present"] == rows[1]["soc_fields_present"] == ["soc", "stateOfCharge"]
+    )
+    assert rows[2]["soc_fields_present"] == []
+    assert "soc_fields_present" not in rows[3]
+    assert "876543" not in json.dumps(rows)
+    assert "private" not in json.dumps(rows)
 
 
 @pytest.mark.asyncio

@@ -195,5 +195,4 @@ class SmappeeMqttConnectivity(SmappeeSiteEntity, BinarySensorEntity):
             "station_serial": self._serial,
             "station_uuid": self._station_uuid,
             "gateway_serial": getattr(self.coordinator, "gateway_serial", None),
-            "site_uuid": getattr(self.coordinator, "site_uuid", None),
         }

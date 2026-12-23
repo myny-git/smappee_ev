@@ -1,4 +1,4 @@
-# Smappee EV Home Assistant Integration (Marketplace / HACS)
+# Smappee EV & Energy
 
 > [!IMPORTANT]
 > This is a personal project developed by me and I am not affiliated with Smappee in any way. Use at your own risk.
@@ -30,6 +30,28 @@ Feel free to join the Discord channel if you have questions, want to share feedb
 [![Community][community-shield]][community-url]
 [![Discord][discord-shield]][discord-url]
 </div>
+
+## Help wanted: share your diagnostics
+
+Do you have Output Modules, Comfort Plugs, Smappee Switches, gas or water
+meters, a home battery, or several chargers, gateways or service locations?
+Your report helps add support for more Smappee hardware.
+
+1. Install 2026.12.3 or newer, restart Home Assistant and wait a few minutes.
+2. Under **Settings → Devices & services → Smappee EV**, open the entry's menu
+   and select **Download diagnostics**.
+3. Review the file, because both channels are public. Share it on
+   [GitHub Discussions](https://github.com/myny-git/smappee_ev/discussions) or
+   [Discord][discord-url] with a short list of your Smappee hardware.
+
+## What's new in 2026.12.3
+
+- Output Module switches report rejected logins immediately, and commands that
+  cannot be sent or verified show an error.
+- [Diagnostics](#service-locations-in-diagnostics) cover all service locations
+  and recognise more Smappee devices. They do not add entities for them yet.
+- The MQTT connectivity sensor no longer exposes `site_uuid`. Update templates
+  that use this attribute.
 
 ## What's new in 2026.12.2
 
@@ -244,7 +266,15 @@ later, because the Dashboard can lag behind the module. It allows at most one
 message-triggered read every ten seconds. Only the Dashboard supplies state.
 Run `homeassistant.update_entity` on a switch to request a manual refresh.
 
-If a Dashboard read fails, switches keep their last known state and remain
+If the Dashboard rejects the login, the Output Module switches become
+unavailable immediately. Home Assistant requests reauthentication and the
+module stops retrying until the integration reloads. A command waiting for
+another output's write or awaiting confirmation also reports the login error.
+In command diagnostics, `put: not_sent` means the request was still queued.
+If the Dashboard accepted the write but a login failure prevented verification,
+the result is `unconfirmed`. Check the physical state before retrying.
+
+If a Dashboard read fails temporarily, switches keep their last known state and remain
 usable for up to three minutes after the last successful read. Home Assistant
 usually retries every 15 seconds during that time. The switches then become
 unavailable until a read succeeds. A retained state can be out of date and
@@ -269,12 +299,36 @@ never confirms a command.
   module share one subscription on the existing MQTT connection. The report
   omits payload values, credentials, device IDs and custom names.
 
+### Service locations in diagnostics
+
+In normal mode, a diagnostics download requests the account's Dashboard
+location list once. See `data.service_locations.items` for all locations
+returned with a valid ID, including those skipped during charger discovery.
+The account overview uses aliases such as `account_location_1` and links
+children to their parents via `parent_location_alias`. Each site in
+`sites_detail` uses its own numbering starting at `location_1`.
+
+- `in_runtime` shows whether this location is already used by the integration.
+  `charging_station_present` refers only to the location itself. A parent
+  with a charger at a child location can therefore show `false`.
+- `grid_present`, `production_present` and `storage_present` describe the
+  configuration. `submeter_count` counts distinct supported CT submeters.
+- `energy_monitoring_supported` indicates at least one recognised MQTT
+  mapping. It does not verify live data or enable setup without a charger.
+- `configuration_source` is `cached` when the integration already has the
+  measurement configuration. Otherwise the download tries to read it once
+  from the Dashboard (`dashboard`). If unavailable, the measurement fields
+  are `null`. The overview omits serial numbers, UUIDs, topics and credentials.
+
 ### Hardware and command diagnostics
 
-In normal mode, downloading diagnostics also reads `/devices` and
-`/homecontrol/controllablenodes` once per distinct location. The export
-shares an eight-second budget across the inventory requests. A failed
-request can leave a partial report. Downloading diagnostics never operates an output.
+For locations already in use, the download also reads `/devices` and
+`/homecontrol/controllablenodes` once per distinct location in normal mode.
+All inventory requests share an eight-second budget. The report can be
+partial if a request fails or time runs out. If the Dashboard denies access
+to the account location list, the download still requests device details for
+locations already in use. A rejected login, rate limit or maintenance response
+stops further inventory requests. Downloading diagnostics never operates an output.
 
 Under `data.sites_detail[].smart_devices[]`, check each location separately.
 The existing `devices` list covers smart devices. The new `hardware_devices`
@@ -284,6 +338,28 @@ An unavailable section means the response was missing, skipped or unusable.
 Matching `hardware_alias` values link entries with the same serial within
 that report. The inventory omits serial values, user labels and raw payloads.
 The site also reports a recognised gateway type when available.
+
+For Comfort Plugs and Smappee Switches, look for `detected_type` in
+`controllable_nodes.items`, `devices` and `hardware_devices.items`. When the
+Dashboard supplies `states`, `stateOptions` or `configurations`, the node
+summary counts all options and shows recognised on/off codes and which ones
+are marked current.
+The report records only the presence of `duration` and `connectionState`.
+
+Check `configured_devices.available` to see whether a configuration was
+available from the cache or the download. When available, `items` lists
+recognised entries with zero-based indices. Under `sources`, each of
+`sensors`, `actuators` and `measurements` has its own `available` flag.
+For each available list, `count` covers all rows and `unrecognised_count`
+counts rows without a match in `items`. A count of zero means the list was
+empty. Unrecognised rows contribute only to the counts.
+
+For gas and water meters, `meter_channels` shows the channel index, medium
+and recognised volume unit when available. For BESS devices,
+`soc_fields_present` lists recognised `soc` and `stateOfCharge` fields or
+properties, even when their value is null. It omits the readings themselves.
+These checks create no entities. During the download, the integration requests
+each missing configuration at most once.
 
 To investigate frequent commands, compare `data.dashboard.request_stats.smart_device_writes`
 with `data.stations[].smart_device_writes`. The counters cover smart device

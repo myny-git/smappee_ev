@@ -1183,7 +1183,10 @@ async def async_get_config_entry_diagnostics(
     out: dict[str, Any] = {}
     rt: RuntimeData | None = getattr(entry, "runtime_data", None)
     hardware_aliases: dict[str, str] = {}
-    inventory = await async_device_inventory(rt, hardware_aliases)
+    out["service_locations"] = {"available": False}
+    inventory = await async_device_inventory(
+        rt, hardware_aliases, service_locations=out["service_locations"]
+    )
     # Reference point for every *_age_s field and the epoch *_rx fields.
     now = time.time()
 

@@ -14,12 +14,11 @@ from typing import Any, override
 
 from aiohttp import ClientError
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api.dashboard_client import SmappeeDashboardClient
 from .api.errors import (
-    SmappeeAuthenticationError,
     SmappeeConnectionError,
     SmappeeError,
     SmappeeRateLimitError,
@@ -129,6 +128,7 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
         self._mqtt_dirty = False
         self._tasks: set[asyncio.Task[Any]] = set()
         self._closed = False
+        self._auth_failed = False
         self._history: deque[Command] = deque(maxlen=10)
         self._aliases: dict[OutputKey, str] = {}
         self._pending: dict[OutputKey, Command] = {}
@@ -187,10 +187,21 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
     def enabled(self) -> bool:
         return (
             not self._closed
+            and not self._auth_failed
             and not self.runtime.stopping
             and self.runtime.mode == RuntimeMode.NORMAL
             and not self.client.monitoring_only
         )
+
+    def _pause_for_reauth(self) -> None:
+        """Stop polling and event-driven reads until reauth reloads the entry."""
+        self._auth_failed = True
+        self.update_interval = None
+        self._cancel_stale_timer()
+        self._stale = True
+        if not self.last_update_success:
+            # HA skips listener updates on consecutive failures.
+            self.async_update_listeners()
 
     @override
     async def _async_update_data(self) -> dict[OutputKey, OutputControl]:
@@ -198,9 +209,11 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
             raise UpdateFailed("Output controls unavailable")
         try:
             devices = await self.client.async_get_location_devices(self.sid)
+        except ConfigEntryAuthFailed:
+            self._pause_for_reauth()
+            raise
         except _REQUEST_ERRORS as err:
-            # Quick retries cannot fix a rejected login or a rate limit.
-            quick = not isinstance(err, (SmappeeAuthenticationError, SmappeeRateLimitError))
+            quick = not isinstance(err, SmappeeRateLimitError)
             raise self._read_failed("Could not read Output Modules", quick) from None
         if devices is None:
             raise self._read_failed("No hardware inventory returned", True)
@@ -273,6 +286,8 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
 
     def retry_discovery(self, add: Callable[[OutputCoordinator], None]) -> None:
         """Only retry failed discovery. A successful empty inventory needs no timer."""
+        if not self.enabled:
+            return
 
         async def retry() -> None:
             delay = 15
@@ -343,6 +358,16 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
                 command.requested,
             )
             command.put = "accepted" if accepted else "rejected"
+        except ConfigEntryAuthFailed as err:
+            command.put = command.result = "rejected"
+            self._pause_for_reauth()
+            # Writes run outside DataUpdateCoordinator's refresh handler.
+            self.async_set_update_error(err)
+            if self.config_entry is not None:
+                self.config_entry.async_start_reauth_if_available(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="reauth_required"
+            ) from err
         except SmappeeConnectionError, SmappeeServerError, ClientError, TimeoutError:
             # A gateway can also fail (HTTP 5xx) after passing on the command.
             command.put = "unknown"
@@ -380,6 +405,17 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
             else:
                 command.other_changed = True
 
+    def _raise_if_auth_failed(self, command: Command) -> None:
+        """A concurrent login failure must reach the caller even when polling stops."""
+        if not self._auth_failed:
+            return
+        if command.put == "pending":
+            command.put = "not_sent"
+            command.result = "unavailable"
+        else:
+            command.result = "unconfirmed"
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reauth_required")
+
     async def _verify(
         self,
         key: OutputKey,
@@ -405,6 +441,7 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
             command.reads.append(
                 {"elapsed_s": elapsed, "success": snapshot is not None, "states": states}
             )
+            self._raise_if_auth_failed(command)
             if snapshot is not None:
                 self._record_other_changes(key, command, previous, settled, states)
             if command.put == "rejected":
@@ -423,7 +460,8 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
         previous = self.state(key)
         if previous is None:
             raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="output_unavailable"
+                translation_domain=DOMAIN,
+                translation_key="reauth_required" if self._auth_failed else "output_unavailable",
             )
         command = Command(self.alias(key), previous, enabled)
         self._history.append(command)
@@ -432,6 +470,7 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
             old.cancel()
         try:
             async with self._write_lock:
+                self._raise_if_auth_failed(command)
                 if not self.enabled or self._pending.get(key) is not command:
                     return
                 if self.state(key) is None:
@@ -443,6 +482,7 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
                 settled = [item for item in self._history if item.result == "confirmed"]
                 started = self.hass.loop.time()
                 await self._put(key, command)
+            self._raise_if_auth_failed(command)
             if not self.enabled or self._pending.get(key) is not command:
                 return
             check = self._background(

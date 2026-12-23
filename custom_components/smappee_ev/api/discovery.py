@@ -69,7 +69,7 @@ def _location_id(location: dict[str, Any]) -> int | None:
     return None
 
 
-def _charging_station(location: dict[str, Any]) -> dict[str, Any]:
+def location_charging_station(location: dict[str, Any]) -> dict[str, Any]:
     station = location.get("chargingStation") or location.get("chargingstation")
     if isinstance(station, dict):
         return station
@@ -107,7 +107,7 @@ def _gateway_serial(location: dict[str, Any]) -> str | None:
     return None
 
 
-def _gateway_type(location: dict[str, Any]) -> str | None:
+def location_gateway_type(location: dict[str, Any]) -> str | None:
     gateway = _gateway(location)
     for source in (gateway, location):
         value = _safe_str(source.get("deviceType")) or _safe_str(source.get("type"))
@@ -139,7 +139,7 @@ def build_topologies_from_full_details(
 
     topologies: list[SmappeeLocationTopology] = []
     for control_id, control in locations_by_id.items():
-        station = _charging_station(control)
+        station = location_charging_station(control)
         if not station:
             continue
 
@@ -172,9 +172,9 @@ def build_topologies_from_full_details(
                 charging_station_serial=_safe_str(station.get("serialNumber"))
                 or _safe_str(station.get("serial")),
                 site_gateway_serial=_gateway_serial(site),
-                site_gateway_type=_gateway_type(site),
+                site_gateway_type=location_gateway_type(site),
                 control_gateway_serial=_gateway_serial(control),
-                control_gateway_type=_gateway_type(control),
+                control_gateway_type=location_gateway_type(control),
                 write_access=_write_access(control, site),
             )
         )

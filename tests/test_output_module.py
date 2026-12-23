@@ -6,7 +6,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 import pytest
 
@@ -284,7 +284,6 @@ async def test_retained_state_never_confirms(hass, entry, delay):
     [
         (TimeoutError(), 15),
         (SmappeeServerError("HTTP 503"), 15),
-        (SmappeeAuthenticationError("denied"), 60),
         (SmappeeRateLimitError(), 60),
     ],
 )
@@ -313,6 +312,128 @@ async def test_failed_read_retry_interval(hass, entry, failure, seconds):
         assert await next_read() == pytest.approx(60, abs=1.5, rel=0)
     remove()
     await c.async_shutdown()
+
+
+@pytest.mark.parametrize("failure", [SmappeeAuthenticationError("denied"), ConfigEntryAuthFailed()])
+@pytest.mark.parametrize("after_timeout", [False, True])
+async def test_auth_failure_stops_polling_and_mqtt_reads(hass, entry, failure, after_timeout):
+    entry.pref_disable_polling = False
+    a, _ = await setup(hass, entry)
+    c = a.coordinator
+    listener = MagicMock()
+    remove = c.async_add_listener(listener)
+    request = entry.runtime_data.dashboard._request
+    try:
+        if after_timeout:
+            request.side_effect = TimeoutError()
+            await c.async_refresh()
+            assert a.available
+            listener.reset_mock()
+        request.side_effect = failure
+        await c.async_refresh()
+        assert c.last_exception is failure
+        entry.async_start_reauth_if_available.assert_called_once_with(hass)
+        listener.assert_called_once_with()
+        assert c._unsub_refresh is None
+        assert c._stale_timer is None
+        assert not a.available
+        c.request_mqtt_read()
+        assert c._mqtt_timer is None
+    finally:
+        remove()
+        await c.async_shutdown()
+
+
+async def test_auth_failure_skips_discovery_retries(hass, entry):
+    entry.runtime_data.dashboard._request.side_effect = SmappeeAuthenticationError("denied")
+    assert await setup(hass, entry) == []
+    c = entry.runtime_data.sites[42].output_coordinator
+    try:
+        entry.async_start_reauth_if_available.assert_called_once_with(hass)
+        assert not c._tasks
+    finally:
+        await c.async_shutdown()
+
+
+@pytest.mark.parametrize("during_write", [True, False])
+async def test_auth_failure_stops_command_readbacks(hass, entry, delay, during_write):
+    a, _ = await setup(hass, entry)
+    request = entry.runtime_data.dashboard._request
+    request.reset_mock()
+    failure = SmappeeAuthenticationError("denied")
+    request.side_effect = [failure] if during_write else [True, failure]
+    try:
+        with pytest.raises(HomeAssistantError) as caught:
+            await a.async_turn_on()
+        assert caught.value.translation_key == "reauth_required"
+        entry.async_start_reauth_if_available.assert_called_once_with(hass)
+        assert request.await_count == (1 if during_write else 2)
+        delay.assert_not_awaited()
+        assert not a.available
+    finally:
+        await a.coordinator.async_shutdown()
+
+
+async def test_queued_output_reports_reauth_when_first_write_is_denied(hass, entry):
+    a, b = await setup(hass, entry)
+    client = entry.runtime_data.dashboard
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def denied(*args):
+        started.set()
+        await release.wait()
+        raise SmappeeAuthenticationError("denied")
+
+    client.async_set_output_state = AsyncMock(side_effect=denied)
+    async with asyncio.timeout(2):
+        first = asyncio.create_task(a.async_turn_on())
+        await started.wait()
+        second = asyncio.create_task(b.async_turn_on())
+        await asyncio.sleep(0)
+        assert len(a.coordinator._pending) == 2
+        release.set()
+        results = await asyncio.gather(first, second, return_exceptions=True)
+
+    for result in results:
+        assert isinstance(result, HomeAssistantError)
+        assert result.translation_key == "reauth_required"
+    client.async_set_output_state.assert_awaited_once()
+    entry.async_start_reauth_if_available.assert_called_once_with(hass)
+    queued = a.coordinator.diagnostics()["commands"][-1]
+    assert queued["put"] == "not_sent"
+    assert queued["result"] == "unavailable"
+    assert not a.coordinator._pending
+
+
+async def test_poll_auth_failure_during_write_reports_reauth_before_readback(hass, entry):
+    a, _ = await setup(hass, entry)
+    client = entry.runtime_data.dashboard
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def accepted(*args):
+        started.set()
+        await release.wait()
+        return True
+
+    client.async_set_output_state = AsyncMock(side_effect=accepted)
+    client.async_get_location_devices = AsyncMock(side_effect=SmappeeAuthenticationError("denied"))
+    async with asyncio.timeout(2):
+        pending = asyncio.create_task(a.async_turn_on())
+        await started.wait()
+        await a.coordinator.async_refresh()
+        release.set()
+        with pytest.raises(HomeAssistantError) as caught:
+            await pending
+
+    assert caught.value.translation_key == "reauth_required"
+    client.async_get_location_devices.assert_awaited_once()
+    client.async_set_output_state.assert_awaited_once()
+    entry.async_start_reauth_if_available.assert_called_once_with(hass)
+    command = a.coordinator.diagnostics()["commands"][-1]
+    assert command["put"] == "accepted"
+    assert command["result"] == "unconfirmed"
+    assert not command["reads"]
+    assert not a.coordinator._pending
 
 
 async def test_skip_invalid_or_ambiguous_controls(hass, entry):

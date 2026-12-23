@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable
 from contextlib import suppress
 import re
 from typing import Any
@@ -11,12 +12,20 @@ from aiohttp import ClientError
 from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from .api.dashboard_client import SmappeeDashboardClient
+from .api.discovery import (
+    location_charging_station,
+    location_gateway_type,
+    parse_mqtt_channel_specs_from_highlevel,
+)
 from .api.errors import (
     SmappeeAuthorizationError,
     SmappeeError,
     SmappeeMaintenanceError,
     SmappeeRateLimitError,
 )
+from .coordinators.power import indexes_and_field_from_aspect_paths, mqtt_channel_topic
+from .coordinators.storage import StorageMeasurements
+from .coordinators.submeters import build_submeters
 from .models.runtime_data import RuntimeData, RuntimeMode, SmappeeSiteRuntime
 from .output_module import binary_control
 
@@ -53,7 +62,7 @@ _POSITION = re.compile(
 )
 _VERSION = re.compile(r"(?:[vV]|EC )?[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}(?:[-+][0-9]{1,6})?")
 _GATEWAY = re.compile(
-    r"SMAPPEE2|(?:SMAPPEE[ _-]?)?(?:GENIUS(?:[ _-]?FLEX)?|(?:ETHERNET[ _-]?)?CONNECT|INFINITY|WIFI[ _-]?CONNECT|SOLAR|ENERGY)",
+    r"SMAPPEE2|(?:SMAPPEE[ _-]?)?(?:GENIUS(?:[ _-]?FLEX)?|(?:ETHERNET[ _-]?)?CONNECT|INFINITY|WIFI[ _-]?CONNECT|SOLAR|ENERGY|PLUS|PRO|P1|S1|P1[/_-]S1)",
     re.ASCII | re.IGNORECASE,
 )
 
@@ -65,6 +74,123 @@ def gateway_type(value: object) -> str | None:
 
 def _rows(value: object) -> list[dict[str, Any]]:
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+_DEVICE_TYPES = {
+    "COMFORTPLUG": "COMFORT_PLUG",
+    "SWITCH": "SWITCH",
+    "INFINITYOUTPUTMODULE": "INFINITY_OUTPUT_MODULE",
+    "GAS": "GAS",
+    "GASMETER": "GAS",
+    "GASSENSOR": "GAS",
+    "WATER": "WATER",
+    "WATERMETER": "WATER",
+    "WATERSENSOR": "WATER",
+    "GASWATER": "GAS_WATER",
+    "GASWATERSENSOR": "GAS_WATER",
+    "BESS": "BESS",
+}
+_SWITCH_STATES = ("ON", "OFF", "ON_ON", "OFF_OFF")
+
+
+def _device_type(row: dict[str, Any]) -> str | None:
+    """Recognise explicit Dashboard type codes, never a user label or serial prefix."""
+    kind = row.get("type")
+    schema = kind if isinstance(kind, dict) else {}
+    spec = schema.get("name")
+    for code in (
+        row.get("actuatorType"),
+        row.get("deviceType"),
+        row.get("nodeType"),
+        row.get("sensorType"),
+        schema.get("category"),
+        row.get("category"),
+        kind,
+        spec if isinstance(spec, str) and _SPEC.fullmatch(spec) else None,
+    ):
+        if isinstance(code, str):
+            token = code.removeprefix("etc.smart.device.type.").upper()
+            if known := _DEVICE_TYPES.get(re.sub(r"[._ -]", "", token)):
+                return known
+    return None
+
+
+def _soc_fields(row: dict[str, Any]) -> list[str]:
+    """Report only recognised BESS field names, including null or zero readings."""
+    names = {key.casefold() for key in row if isinstance(key, str)}
+    for key in ("properties", "configurationProperties"):
+        for prop in _rows(row.get(key)):
+            spec = prop.get("spec")
+            name = spec.get("name") if isinstance(spec, dict) else prop.get("name")
+            if isinstance(name, str):
+                names.add(name.rsplit(".", 1)[-1].casefold())
+    return [field for field in ("soc", "stateOfCharge") if field.casefold() in names]
+
+
+def _discovery_info(row: dict[str, Any]) -> dict[str, Any]:
+    """Collect type and gas/water channel evidence, without readings or identifiers."""
+    info: dict[str, Any] = {}
+    if kind := _device_type(row):
+        info["detected_type"] = kind
+        if kind == "BESS":
+            info["soc_fields_present"] = _soc_fields(row)
+    channels = row.get("channels")
+    if isinstance(channels, list):
+        meters = []
+        for index, channel in enumerate(channels):
+            if not isinstance(channel, dict) or (medium := _device_type(channel)) not in (
+                "GAS",
+                "WATER",
+            ):
+                continue
+            meter = {"index": index, "type": medium}
+            unit = channel.get("uom") or channel.get("unit")
+            if unit in ("m³", "m3", "L", "l"):
+                meter["unit"] = unit
+            meters.append(meter)
+        if meters:
+            info["meter_channels"] = meters
+    return info
+
+
+def _configured_devices(config: object) -> dict[str, Any]:
+    """Count unmatched rows without exposing their types, labels or values."""
+    if not isinstance(config, dict):
+        return {"available": False}
+    devices = []
+    sources: dict[str, dict[str, Any]] = {}
+    for source in ("sensors", "actuators", "measurements"):
+        rows = config.get(source)
+        if not isinstance(rows, list):
+            sources[source] = {"available": False}
+            continue
+        unrecognised = 0
+        for index, row in enumerate(rows):
+            if isinstance(row, dict) and (info := _discovery_info(row)):
+                devices.append({"source": source, "index": index, **info})
+            else:
+                unrecognised += 1
+        sources[source] = {
+            "available": True,
+            "count": len(rows),
+            "unrecognised_count": unrecognised,
+        }
+    return {"available": True, "sources": sources, "items": devices}
+
+
+def _state_options(options: list[Any] | dict[str, Any]) -> dict[str, Any]:
+    """Count all options but export only recognised switch codes and current flags."""
+    codes: set[str] = set()
+    current: set[str] = set()
+    for key, option in options.items() if isinstance(options, dict) else enumerate(options):
+        row = option if isinstance(option, dict) else {}
+        for value in (row.get("id"), row.get("value"), row.get("name"), option, key):
+            if isinstance(value, str) and value.upper() in _SWITCH_STATES:
+                codes.add(value.upper())
+                if row.get("current") is True:
+                    current.add(value.upper())
+                break
+    return {"count": len(options), "codes": sorted(codes), "current": sorted(current)}
 
 
 def _phase_value(value: object) -> object:
@@ -204,6 +330,7 @@ def _device_summary(device: dict[str, Any]) -> dict[str, Any]:
     for key in ("online", "available"):
         if isinstance(device.get(key), bool):
             summary[key] = device[key]
+    summary.update(_discovery_info(device))
     summary.update(_output_info(device, schema))
     return summary
 
@@ -279,6 +406,7 @@ def _module_list(modules: list[Any], *, depth: int, aliases: dict[str, str]) -> 
             ],
         }
         _hardware_alias(item, module.get("serialNumber"), aliases)
+        item.update(_discovery_info(module))
         item.update(_output_info(module))
         for key in (
             "active",
@@ -348,11 +476,17 @@ def _node_summary(node: dict[str, Any], aliases: dict[str, str]) -> dict[str, An
         "outputModule channel relay output outputs index outputIndex outputNumber properties "
         "configurationProperties actions availableActions onAction offAction state status value "
         "on isOn active enabled connected online available connectionStatus stateUpdateChannel "
-        "stateUpdateTopic controlChannel nodeId numberOfOutputs onOff switchState relayState"
+        "stateUpdateTopic controlChannel nodeId numberOfOutputs onOff switchState relayState "
+        "actuatorType sensorType channels connectionState states stateOptions configurations "
+        "current duration"
     ).split()
     summary["fields_present"] = [key for key in known_fields if key in node]
     summary["other_field_count"] = len(node) - len(summary["fields_present"])
+    for key in ("states", "stateOptions", "configurations"):
+        if isinstance(options := node.get(key), list | dict):
+            summary[key] = _state_options(options)
     for key in (
+        "current",
         "on",
         "isOn",
         "active",
@@ -371,8 +505,7 @@ def _node_summary(node: dict[str, Any], aliases: dict[str, str]) -> dict[str, An
             isinstance(value, str)
             and value.upper()
             in {
-                "ON",
-                "OFF",
+                *_SWITCH_STATES,
                 "OPEN",
                 "CLOSED",
                 "CONNECTED",
@@ -419,19 +552,157 @@ def _hardware_inventory(
     return inventory
 
 
-async def async_device_inventory(
-    runtime: RuntimeData | None, aliases: dict[str, str] | None = None
+def _mapped_power(row: dict[str, Any]) -> bool:
+    """Match the grid and PV array fields read by the site coordinator."""
+    channels = row.get("updateChannels")
+    if not isinstance(channels, dict):
+        return False
+    for metric, fields in (
+        ("activePower", ("activePowerData", "channelData")),
+        ("current", ("currentData",)),
+        ("meterReadings", ("importActiveEnergyData",)),
+    ):
+        channel = channels.get(metric)
+        if mqtt_channel_topic(channel) and indexes_and_field_from_aspect_paths(channel, *fields)[0]:
+            return True
+    return False
+
+
+def _energy_info(sid: int, config: object, source: str) -> dict[str, Any]:
+    """Separate advertised measurements from usable mappings and unavailable data."""
+    unknown = {
+        "configuration_source": "unavailable",
+        "grid_present": None,
+        "production_present": None,
+        "storage_present": None,
+        "submeter_count": None,
+        "energy_monitoring_supported": None,
+    }
+    if not isinstance(config, dict):
+        return unknown
+    measurements = config.get("measurements")
+    if measurements is None and not isinstance(config.get("updateSpecs"), dict):
+        return unknown
+    if measurements is not None and not isinstance(measurements, list):
+        return unknown
+    rows = _rows(measurements)
+    if measurements and not rows:
+        return unknown
+    types = {str(row.get("type")).upper() for row in rows}
+    try:
+        specs = parse_mqtt_channel_specs_from_highlevel(sid, config)
+        roles = {spec.role for spec in specs}
+        power_roles = roles & {"grid", "production"}
+        meters = build_submeters(specs)
+        supported = bool(
+            roles & {"consumption", "production_total", "always_on"}
+            or meters
+            or StorageMeasurements.from_specs(specs).metrics
+            or any(
+                _mapped_power(row) for row in rows if str(row.get("type")).lower() in power_roles
+            )
+        )
+    except TypeError, ValueError, OverflowError:
+        # Malformed optional data must not prevent a diagnostics download.
+        return unknown
+    return {
+        "configuration_source": source,
+        "grid_present": "GRID" in types,
+        "production_present": "PRODUCTION" in types or "production_total" in roles,
+        "storage_present": "STORAGE" in types,
+        "submeter_count": len(meters),
+        "energy_monitoring_supported": supported,
+    }
+
+
+def _positive_id(value: object) -> int | None:
+    if isinstance(value, int | str) and not isinstance(value, bool):
+        with suppress(ValueError):
+            number = int(value)
+            return number if number > 0 else None
+    return None
+
+
+def _location_inventory(
+    payload: object, runtime: RuntimeData, report: dict[str, Any]
 ) -> dict[int, dict[str, Any]]:
-    """Read three sources per distinct location, only for a diagnostics download."""
-    if not runtime or runtime.mode != RuntimeMode.NORMAL or runtime.stopping:
+    """Include standalone locations before charger discovery would filter them out."""
+    if not isinstance(payload, list):
         return {}
-    if runtime.recovery.status not in ("inactive", "recovered"):
+    locations = {}
+    for row in _rows(payload):
+        for key in ("id", "serviceLocationId", "locationId"):
+            if (sid := _positive_id(row.get(key))) is not None:
+                locations[sid] = row
+                break
+    if payload and not locations:
+        return {}
+    aliases = {sid: f"account_location_{i}" for i, sid in enumerate(sorted(locations), 1)}
+    active = {sid for site in runtime.sites.values() for sid in _locations(site)}
+    cached = {
+        sid: cfg for site in runtime.sites.values() for sid, cfg in site.highlevel_configs.items()
+    }
+    pending = {}
+    items = []
+    for sid, alias in aliases.items():
+        row = locations[sid]
+        parent = _positive_id(row.get("parentId"))
+        item = {
+            "location_alias": alias,
+            "parent_location_alias": aliases.get(parent) if parent is not None else None,
+            "in_runtime": sid in active,
+            "gateway_type": gateway_type(location_gateway_type(row)),
+            "charging_station_present": bool(location_charging_station(row)),
+            **_energy_info(sid, cached.get(sid), "cached"),
+        }
+        items.append(item)
+        if item["configuration_source"] == "unavailable":
+            pending[sid] = item
+    report.update(available=True, count=len(items), items=items)
+    return pending
+
+
+_STOP_INVENTORY = (
+    ConfigEntryAuthFailed,
+    SmappeeAuthorizationError,
+    SmappeeMaintenanceError,
+    SmappeeRateLimitError,
+)
+
+
+async def _inventory_read(request: Awaitable[object]) -> object:
+    """Skip a failed endpoint, but stop the download's requests on account-wide errors."""
+    try:
+        async with asyncio.timeout(3):
+            return await request
+    except _STOP_INVENTORY:
+        raise
+    except SmappeeError, TimeoutError, ClientError, RuntimeError:
+        return None
+
+
+async def async_device_inventory(
+    runtime: RuntimeData | None,
+    aliases: dict[str, str] | None = None,
+    *,
+    service_locations: dict[str, Any] | None = None,
+) -> dict[int, dict[str, Any]]:
+    """Share one time budget across account discovery and runtime device reads."""
+    if not runtime:
         return {}
     client = runtime.dashboard or runtime.api
-    if (
-        not isinstance(client, SmappeeDashboardClient)
-        or getattr(client, "monitoring_only", False) is True
-    ):
+    if not isinstance(client, SmappeeDashboardClient):
+        return {}
+
+    def can_read() -> bool:
+        return (
+            not runtime.stopping
+            and runtime.mode == RuntimeMode.NORMAL
+            and getattr(client, "monitoring_only", False) is not True
+            and runtime.recovery.status in ("inactive", "recovered")
+        )
+
+    if not can_read():
         return {}
     inventory: dict[int, dict[str, Any]] = {}
     if aliases is None:
@@ -442,30 +713,22 @@ async def async_device_inventory(
         ("controllable_nodes", client.async_get_controllable_nodes),
         ("hardware_devices", client.async_get_location_devices),
     )
-    # Keep successful sources when another endpoint times out or is unavailable.
-    with suppress(TimeoutError):
+    # Fill uncached configurations last, keeping the existing device reads first.
+    pending: dict[int, dict[str, Any]] = {}
+    with suppress(TimeoutError, *_STOP_INVENTORY):
         async with asyncio.timeout(8):
+            if service_locations is not None:
+                # The account list can be restricted even when individual sites are readable.
+                with suppress(SmappeeAuthorizationError):
+                    payload = await _inventory_read(
+                        client.async_get_service_locations_full_details()
+                    )
+                    pending = _location_inventory(payload, runtime, service_locations)
             for sid in locations:
                 for source, fetch in sources:
-                    if (
-                        runtime.stopping
-                        or runtime.mode != RuntimeMode.NORMAL
-                        or getattr(client, "monitoring_only", False) is True
-                        or runtime.recovery.status not in ("inactive", "recovered")
-                    ):
+                    if not can_read():
                         return inventory
-                    try:
-                        async with asyncio.timeout(3):
-                            devices = await fetch(sid)
-                    except (
-                        ConfigEntryAuthFailed,
-                        SmappeeAuthorizationError,
-                        SmappeeMaintenanceError,
-                        SmappeeRateLimitError,
-                    ):
-                        return inventory
-                    except SmappeeError, TimeoutError, ClientError, RuntimeError:
-                        continue
+                    devices = await _inventory_read(fetch(sid))
                     if not isinstance(devices, list):
                         continue
                     rows = _rows(devices)
@@ -486,6 +749,15 @@ async def async_device_inventory(
                             "count": len(rows),
                             "items": [_node_summary(row, aliases) for row in rows],
                         }
+            for sid, item in pending.items():
+                if not can_read():
+                    break
+                config = await _inventory_read(client.async_get_highlevel_configuration(sid))
+                item.update(_energy_info(sid, config, "dashboard"))
+                if sid in locations and isinstance(config, dict):
+                    inventory.setdefault(sid, {"available": False})["configured_devices"] = (
+                        _configured_devices(config)
+                    )
     return inventory
 
 
@@ -502,6 +774,7 @@ def site_devices(
             "is_site": sid == site.site_location_id,
             "is_control": sid in site.control_location_ids,
             "is_measurement": sid in site.measurement_location_ids,
+            "configured_devices": _configured_devices(site.highlevel_configs.get(sid)),
             "hardware_devices": {"available": False},
             "controllable_nodes": {"available": False},
             **inventory.get(sid, {"available": False}),
