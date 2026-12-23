@@ -45,7 +45,10 @@ def test_diagnostics_small_helpers_are_stable_and_defensive():
     assert _obfuscate(None) is None
     assert _obfuscate("") is None
     assert _obfuscate("A") == "***"
-    assert _obfuscate("AB") == "A***B"
+    assert _obfuscate("AB") == "A***"
+    assert _obfuscate(6220000001) == "6220***"
+    assert _obfuscate("CARCHARGER-0001") == "CARC***"
+    assert _obfuscate("00000000-0000-4000-8000-0000000000ab") == "0000...00ab"
     assert _safe_len(123) == 0
     assert _safe_len([1, 2, 3]) == 3
     assert _safe_sorted({"b", "a"}) == ["a", "b"]
@@ -401,10 +404,10 @@ class TestDiagnostics:
         site_detail = diagnostics["sites_detail"][0]
         assert site_detail["site_alias"] == "site_1"
         # Raw numeric service-location id must never appear verbatim (#251 follow-up).
-        assert site_detail["service_location_id"] == "1***5"
+        assert site_detail["service_location_id"] == "1***"
         assert site_detail["name_present"] is True
-        assert site_detail["uuid"] == "test...uuid"
-        assert site_detail["serial"] == "SERI...L123"
+        assert site_detail["uuid"] == "test***"
+        assert site_detail["serial"] == "SERI***"
         assert site_detail["station_count"] == 1
         assert site_detail["connector_count"] == 2
         assert site_detail["mqtt_configured"] is True
@@ -414,8 +417,8 @@ class TestDiagnostics:
         # Check stations
         assert len(diagnostics["stations"]) == 1
         station = diagnostics["stations"][0]
-        assert station["station_uuid"] == "stat...id-1"
-        assert station["station_handle"]["serial_id"] == "STAT...N001"
+        assert station["station_uuid"] == "stat***"
+        assert station["station_handle"]["serial_id"] == "STAT***"
         assert station["available"] is False
         assert station["led_brightness"] == 50
         assert station["grid_power_total"] == 1000
@@ -439,7 +442,7 @@ class TestDiagnostics:
         ]
         assert len(charging_connectors) >= 1
         charging = charging_connectors[0]
-        assert charging["connector_uuid"] == "conn...id-2"
+        assert charging["connector_uuid"] == "conn***"
         assert charging["has_state"] is True
         assert charging["power_total"] == 7200
 
@@ -646,10 +649,10 @@ class TestDiagnostics:
         assert diagnostics["config_entry_data"]["site_serial_number"] == "**REDACTED**"
         assert diagnostics["options"]["smart_device_uuid"] == "**REDACTED**"
         assert diagnostics["meta"]["title"] == "Smappee EV — **REDACTED**"
-        assert diagnostics["sites_detail"][0]["uuid"] == "SITE...7890"
-        assert diagnostics["sites_detail"][0]["serial"] == "SERI...3456"
-        assert diagnostics["stations"][0]["station_uuid"] == "STAT...2468"
-        assert diagnostics["connectors"][0]["connector_uuid"] == "CONN...1357"
+        assert diagnostics["sites_detail"][0]["uuid"] == "SITE***"
+        assert diagnostics["sites_detail"][0]["serial"] == "SERI***"
+        assert diagnostics["stations"][0]["station_uuid"] == "STAT***"
+        assert diagnostics["connectors"][0]["connector_uuid"] == "CONN***"
         spec = diagnostics["sites_detail"][0]["mqtt"]["specs"][0]
         assert spec["username_present"] is True
         assert spec["password_present"] is True
@@ -889,10 +892,10 @@ class TestDiagnostics:
         assert diagnostics["meta"]["service_locations_total"] == 1
         assert diagnostics["meta"]["stations_total"] == 1
         assert diagnostics["meta"]["connectors_total"] == 1
-        assert diagnostics["sites_detail"][0]["uuid"] == "SITE...1111"
-        assert diagnostics["sites_detail"][0]["serial"] == "SERI...4444"
-        assert diagnostics["stations"][0]["station_uuid"] == "STAT...2222"
-        assert diagnostics["connectors"][0]["connector_uuid"] == "CONN...3333"
+        assert diagnostics["sites_detail"][0]["uuid"] == "SITE***"
+        assert diagnostics["sites_detail"][0]["serial"] == "SERI***"
+        assert diagnostics["stations"][0]["station_uuid"] == "STAT***"
+        assert diagnostics["connectors"][0]["connector_uuid"] == "CONN***"
         serialized = json.dumps(diagnostics, sort_keys=True)
         for secret in (
             site_uuid,
@@ -955,7 +958,7 @@ def test_power_mapping_info_uses_shared_car_charger_classification():
     assert info["mapping_cache_state"] == "not_initialized"
     assert info["known_connector_count"] == 1
     assert info["known_connectors"] == [
-        {"alias": "connector_1", "connector_number": 1, "connector_uuid": "conn...id-1"}
+        {"alias": "connector_1", "connector_number": 1, "connector_uuid": "conn***"}
     ]
     assert info["car_charger_measurement_count"] == 1
 
@@ -1274,7 +1277,7 @@ async def test_diagnostics_expose_station_connectivity_evidence_without_identifi
 def test_payload_schema_masks_identifiers_the_redaction_does_not_know():
     """Unknown serials, card numbers, UUIDs and e-mail addresses never leave as schema."""
     details = {
-        "6230010364": {"connectionState": "ONLINE"},
+        "6230000001": {"connectionState": "ONLINE"},
         "status": {
             "message": "Card 04512345 rejected for jane@example.com",
             "lastContact": "2026-11-28T10:15:00+00:00",
@@ -1283,7 +1286,7 @@ def test_payload_schema_masks_identifiers_the_redaction_does_not_know():
             "current": "CHARGING",
             "errorCode": 42,
         },
-        "devices": {"7f3c9a2e-5b1d-4e8f-a6c4-0d9e8b7a1f23": {"state": "OK"}},
+        "devices": {"00000000-0000-4000-8000-000000000002": {"state": "OK"}},
         "KNOWN-SECRET": {"available": True},
     }
 
@@ -1300,12 +1303,12 @@ def test_payload_schema_masks_identifiers_the_redaction_does_not_know():
     }
     serialized = json.dumps(info)
     for secret in (
-        "6230010364",
+        "6230000001",
         "04512345",
         "jane@example.com",
         "AB12CD34",
         "Jane",
-        "7f3c9a2e",
+        "00000000-0000",
         "KNOWN-SECRET",
     ):
         assert secret not in serialized

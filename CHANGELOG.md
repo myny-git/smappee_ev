@@ -9,6 +9,22 @@ where the bug report, testing notes or design discussion can be found.
 
 ## [Unreleased]
 
+## [2026.12.4] - 2026-12-23
+
+This release hides more of your serial numbers in diagnostics and logs.
+
+### Privacy
+
+- Show only the first four digits of serial numbers in diagnostics and logs.
+  Earlier versions also showed the last digits, which left few possibilities.
+  Other device identifiers in diagnostics also hide their last characters.
+  UUIDs in diagnostics keep their first and last four characters.
+
+### Diagnostics
+
+- Count supported grid, solar, battery, charger and submeter measurements
+  separately, so they no longer appear as unrecognised configuration entries.
+
 ## [2026.12.3] - 2026-12-23
 
 This release improves Output Module login handling and expands diagnostics

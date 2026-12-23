@@ -62,12 +62,12 @@ def test_scoped_device_info_hierarchy():
     station = make_station_device_info(
         317418,
         317443,
-        "6230010364",
+        "6230000001",
         station_model="WALL_QUANTUM_CABLE",
     )
-    connector = make_connector_device_info(317418, 317443, "6230010364", "connector-uuid", "1")
+    connector = make_connector_device_info(317418, 317443, "6230000001", "connector-uuid", "1")
 
-    assert station["identifiers"] == {(DOMAIN, "station:317418:317443:6230010364")}
+    assert station["identifiers"] == {(DOMAIN, "station:317418:317443:6230000001")}
     assert "via_device" not in station
     assert "via_device" not in connector
 
@@ -76,7 +76,7 @@ def test_led_entity_uses_station_device_info(mock_coordinator):
     """LED entities should attach to the charging station device."""
     mock_coordinator.station_client = SimpleNamespace(
         service_location_id=317443,
-        charging_station_serial="6230010364",
+        charging_station_serial="6230000001",
     )
     mock_coordinator.station_name = None
     mock_coordinator.station_model = None
@@ -92,7 +92,7 @@ def test_led_entity_uses_station_device_info(mock_coordinator):
 
     identifiers = device_info_fields(led_entity.device_info)["identifiers"]
 
-    assert (DOMAIN, "station:317418:317443:6230010364") in identifiers
+    assert (DOMAIN, "station:317418:317443:6230000001") in identifiers
     assert not any(
         identifier.startswith("led:") for domain, identifier in identifiers if domain == DOMAIN
     )
@@ -100,21 +100,21 @@ def test_led_entity_uses_station_device_info(mock_coordinator):
 
 def test_connector_device_info_uses_serial_fallback_without_station_name():
     """Connector device names should not expose a missing station name as None."""
-    connector = make_connector_device_info(317418, 317443, "6230010364", "connector-uuid", "1")
+    connector = make_connector_device_info(317418, 317443, "6230000001", "connector-uuid", "1")
 
-    assert connector["name"] == "Smappee EV 6230010364 | Connector 1"
+    assert connector["name"] == "Smappee EV 6230000001 | Connector 1"
 
 
 def test_station_serial_prefers_charging_station_serial():
     """Use the physical charger serial when the handle also has a gateway serial."""
     coordinator = SimpleNamespace(
         station_client=SimpleNamespace(
-            serial_id="5130086592",
-            charging_station_serial="6220017988",
+            serial_id="5130000001",
+            charging_station_serial="6220000001",
         )
     )
 
-    assert station_serial(coordinator) == "6220017988"
+    assert station_serial(coordinator) == "6220000001"
 
 
 def test_only_site_power_entity_availability_requires_fresh_real_power_data():
@@ -215,13 +215,13 @@ async def test_recreated_entity_id_uses_user_device_name(hass, mock_coordinator)
         def device_info(self):
             return dr.DeviceInfo(
                 identifiers={(DOMAIN, "connector:test")},
-                name="Smappee EV 5484125698 | Connector 1",
+                name="Smappee EV 5480000001 | Connector 1",
             )
 
     entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)
 
-    with patch("custom_components.smappee_ev.entity.station_serial", return_value="5484125698"):
+    with patch("custom_components.smappee_ev.entity.station_serial", return_value="5480000001"):
         entity = NamedConnectorEntity(
             mock_coordinator,
             12345,
@@ -247,7 +247,7 @@ async def test_recreated_entity_id_uses_user_device_name(hass, mock_coordinator)
         device_id=device.id,
         has_entity_name=True,
         original_name="Energy import",
-        suggested_object_id="smappee_ev_5484125698_energy_import_kwh_1",
+        suggested_object_id="smappee_ev_5480000001_energy_import_kwh_1",
     )
     device_registry.async_update_device(device.id, name_by_user="Garage charger")
 
@@ -265,7 +265,7 @@ async def test_recreated_entity_id_uses_user_device_name(hass, mock_coordinator)
 
     updated_entry = entity_registry.async_get(old_entry.entity_id)
     assert updated_entry is not None
-    assert entity.entity_id == "sensor.smappee_ev_5484125698_energy_import_kwh_1"
+    assert entity.entity_id == "sensor.smappee_ev_5480000001_energy_import_kwh_1"
     assert entity.unique_id == original_unique_id
     assert updated_entry.suggested_object_id is None
     assert updated_entry.object_id_base == "Energy import"

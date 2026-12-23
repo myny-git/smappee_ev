@@ -394,8 +394,8 @@ async def test_partial_migration_completes_at_the_next_setup(hass, entry, caplog
 
 async def test_connector_warnings_mask_serials_and_connector_uuids(hass, entry, caplog):
     """Users paste logs into issues: no full serial or connector UUID in warnings."""
-    serial = "6230010364"
-    connector_uuid = "7f3c9a2e-5b1d-4e8f-a6c4-0d9e8b7a1f23"
+    serial = "6230000001"
+    connector_uuid = "00000000-0000-4000-8000-000000000002"
     registry = dr.async_get(hass)
     _set_runtime(entry, {serial: [connector_uuid]})
     registry.async_get_or_create(
@@ -410,7 +410,7 @@ async def test_connector_warnings_mask_serials_and_connector_uuids(hass, entry, 
         if "stays a regular device" in record.message
     )
     assert warning == (
-        "Connector device connector:100:200:623****364:7f3****f23 stays a regular device: "
+        "Connector device connector:100:200:6230****:000****002 stays a regular device: "
         "Home Assistant refused the conversion"
     )
     assert serial not in caplog.text

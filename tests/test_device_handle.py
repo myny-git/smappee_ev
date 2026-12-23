@@ -286,7 +286,7 @@ async def test_dashboard_action_error_paths_and_missing_methods():
 @pytest.mark.asyncio
 async def test_set_charging_mode_dashboard_only():
     dashboard = RecordingDashboard()
-    client = make_client(loc=236259, dashboard=dashboard)
+    client = make_client(loc=200001, dashboard=dashboard)
 
     assert await client.set_charging_mode("SMART") is True
     assert await client.set_charging_mode("STANDARD") is True
@@ -294,9 +294,9 @@ async def test_set_charging_mode_dashboard_only():
     assert await client.set_charging_mode("NORMAL") is False
 
     assert dashboard.calls == [
-        ("async_set_charging_mode", (236259, "DASHBOARD_DEVICE", "SMART")),
-        ("async_set_charging_mode", (236259, "DASHBOARD_DEVICE", "STANDARD")),
-        ("async_set_charging_mode", (236259, "DASHBOARD_DEVICE", "SOLAR")),
+        ("async_set_charging_mode", (200001, "DASHBOARD_DEVICE", "SMART")),
+        ("async_set_charging_mode", (200001, "DASHBOARD_DEVICE", "STANDARD")),
+        ("async_set_charging_mode", (200001, "DASHBOARD_DEVICE", "SOLAR")),
     ]
 
 

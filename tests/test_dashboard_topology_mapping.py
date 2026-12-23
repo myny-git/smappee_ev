@@ -419,10 +419,10 @@ def test_fallback_highlevel_connector_mapping_uses_expected_uuid_fallback_order(
 
 def test_normalize_connector_mapping_preserves_station_metadata():
     mapping = {
-        "6220017988": {
+        "6220000001": {
             "station_name": "Garage charger",
             "station_model": "Smappee EV Wall",
-            "led_serial": "5130086592",
+            "led_serial": "5130000001",
             "connectors": {
                 1: {"uuid": "connector-uuid"},
             },
@@ -431,10 +431,10 @@ def test_normalize_connector_mapping_preserves_station_metadata():
 
     result = normalize_connector_mapping_station_keys(mapping, None)
 
-    assert result["6220017988"]["station_name"] == "Garage charger"
-    assert result["6220017988"]["station_model"] == "Smappee EV Wall"
-    assert result["6220017988"]["led_serial"] == "5130086592"
-    assert result["6220017988"]["connectors"][1]["uuid"] == "connector-uuid"
+    assert result["6220000001"]["station_name"] == "Garage charger"
+    assert result["6220000001"]["station_model"] == "Smappee EV Wall"
+    assert result["6220000001"]["led_serial"] == "5130000001"
+    assert result["6220000001"]["connectors"][1]["uuid"] == "connector-uuid"
 
 
 def test_normalize_connector_mapping_preserves_orphan_metadata_on_fallback():
@@ -450,17 +450,17 @@ def test_normalize_connector_mapping_preserves_orphan_metadata_on_fallback():
 
     result = normalize_connector_mapping_station_keys(
         mapping,
-        fallback_station_serial="6220017988",
+        fallback_station_serial="6220000001",
     )
 
-    assert result["6220017988"]["station_name"] == "Fallback charger"
-    assert result["6220017988"]["station_model"] == "Smappee EV Wall"
-    assert result["6220017988"]["connectors"][1]["uuid"] == "connector-uuid"
+    assert result["6220000001"]["station_name"] == "Fallback charger"
+    assert result["6220000001"]["station_model"] == "Smappee EV Wall"
+    assert result["6220000001"]["connectors"][1]["uuid"] == "connector-uuid"
 
 
 def test_normalize_connector_mapping_keeps_existing_station_metadata_over_fallback():
     mapping = {
-        "6220017988": {
+        "6220000001": {
             "station_name": "Explicit station",
             "connectors": {},
         },
@@ -474,11 +474,11 @@ def test_normalize_connector_mapping_keeps_existing_station_metadata_over_fallba
 
     result = normalize_connector_mapping_station_keys(
         mapping,
-        fallback_station_serial="6220017988",
+        fallback_station_serial="6220000001",
     )
 
-    assert result["6220017988"]["station_name"] == "Explicit station"
-    assert result["6220017988"]["connectors"][1]["uuid"] == "connector-uuid"
+    assert result["6220000001"]["station_name"] == "Explicit station"
+    assert result["6220000001"]["connectors"][1]["uuid"] == "connector-uuid"
 
 
 def test_create_dashboard_client_persists_refresh_token_updates():

@@ -52,15 +52,15 @@ class TestSmappeeMqtt:
     def test_redact_mqtt_topic_masks_service_location_and_device_uuid(self):
         topic = (
             "servicelocation/site-uuid/etc/carcharger/acchargingcontroller/v1/"
-            "devices/aa6a3217-cc6a-44a8-8ff9-1ea67618ec15/property/chargingstate"
+            "devices/00000000-0000-4000-8000-000000000001/property/chargingstate"
         )
 
         redacted = redact_mqtt_topic(topic)
 
         assert "site-uuid" not in redacted
-        assert "aa6a3217-cc6a-44a8-8ff9-1ea67618ec15" not in redacted
+        assert "00000000-0000-4000-8000-000000000001" not in redacted
         assert "servicelocation/sit****uid/" in redacted
-        assert "devices/aa6****c15/property/chargingstate" in redacted
+        assert "devices/000****001/property/chargingstate" in redacted
 
     def test_redact_mqtt_topic_keeps_subscription_wildcards(self):
         topic = "servicelocation/site-uuid/etc/carcharger/acchargingcontroller/v1/devices/+/state"

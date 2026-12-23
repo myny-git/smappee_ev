@@ -83,16 +83,24 @@ REDACT_KEYS = {
 }
 
 
-def _obfuscate(value: object, *, keep: int = 4) -> str | None:
-    """Obfuscate stable identifiers while preserving enough shape for debugging."""
+_UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+
+
+def _obfuscate(value: object) -> str | None:
+    """Show both ends of a UUID, but only the start of guessable identifiers.
+
+    Serial numbers have ten digits. Showing both ends would leave few options.
+    """
     if value is None:
         return None
     text = str(value).strip()
     if not text:
         return None
-    if len(text) <= keep * 2:
-        return f"{text[:1]}***{text[-1:]}" if len(text) > 1 else "***"
-    return f"{text[:keep]}...{text[-keep:]}"
+    if _UUID_RE.fullmatch(text):
+        return f"{text[:4]}...{text[-4:]}"
+    if len(text) <= 8:
+        return f"{text[:1]}***" if len(text) > 1 else "***"
+    return f"{text[:4]}***"
 
 
 _SERVICE_LOCATION_TOPIC_RE = re.compile(r"(?<=servicelocation/)[^/]+")

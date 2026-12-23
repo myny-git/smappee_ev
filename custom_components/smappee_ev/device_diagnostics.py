@@ -15,6 +15,7 @@ from .api.dashboard_client import SmappeeDashboardClient
 from .api.discovery import (
     location_charging_station,
     location_gateway_type,
+    measurement_role,
     parse_mqtt_channel_specs_from_highlevel,
 )
 from .api.errors import (
@@ -164,10 +165,12 @@ def _configured_devices(config: object) -> dict[str, Any]:
         if not isinstance(rows, list):
             sources[source] = {"available": False}
             continue
-        unrecognised = 0
+        mapped = unrecognised = 0
         for index, row in enumerate(rows):
             if isinstance(row, dict) and (info := _discovery_info(row)):
                 devices.append({"source": source, "index": index, **info})
+            elif source == "measurements" and isinstance(row, dict) and measurement_role(row):
+                mapped += 1
             else:
                 unrecognised += 1
         sources[source] = {
@@ -175,6 +178,8 @@ def _configured_devices(config: object) -> dict[str, Any]:
             "count": len(rows),
             "unrecognised_count": unrecognised,
         }
+        if source == "measurements":
+            sources[source]["mapped_count"] = mapped
     return {"available": True, "sources": sources, "items": devices}
 
 

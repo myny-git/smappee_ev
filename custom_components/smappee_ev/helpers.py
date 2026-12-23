@@ -604,10 +604,13 @@ def safe_str(value: object) -> str | None:
 
 
 def anonymize_uuid(uuid: str | None) -> str:
-    """Mask a UUID while keeping it consistent for debugging."""
+    """Mask a UUID or serial while keeping it consistent for debugging."""
     if uuid is None:
         return "none"
     if not uuid or len(uuid) < 8:
         return "****"
+    if uuid.isdecimal():
+        # A serial has only ten digits, so its last digits must stay hidden.
+        return f"{uuid[:4]}****"
 
     return f"{uuid[:3]}****{uuid[-3:]}"

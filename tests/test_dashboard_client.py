@@ -197,13 +197,13 @@ async def test_set_capacity_protection_uses_one_decimal_kw_payload():
     )
     client._request = AsyncMock()
 
-    await client.async_set_capacity_protection(236259, True, 5.06)
+    await client.async_set_capacity_protection(200001, True, 5.06)
 
     client._request.assert_awaited_once_with(
         "PUT",
-        "v10/servicelocation/236259/homecontrol/smart/capacityprotection",
+        "v10/servicelocation/200001/homecontrol/smart/capacityprotection",
         json={
-            "locationId": 236259,
+            "locationId": 200001,
             "active": True,
             "capacityMaximumPower": 5.1,
             "capacitySuggestedPower": 0,
@@ -224,11 +224,11 @@ async def test_set_overload_protection_uses_confirmed_patch_payload():
     )
     client._request = AsyncMock()
 
-    await client.async_set_overload_protection(236259, True, 25)
+    await client.async_set_overload_protection(200001, True, 25)
 
     client._request.assert_awaited_once_with(
         "PATCH",
-        "v10/servicelocation/236259/homecontrol/smart/overloadprotection",
+        "v10/servicelocation/200001/homecontrol/smart/overloadprotection",
         json={"active": True, "maximumLoad": 25},
         expected=(200, 204),
     )
@@ -246,13 +246,13 @@ async def test_dashboard_charging_mode_action_payload():
     client._request = AsyncMock(return_value=True)
 
     ok = await client.async_set_charging_mode(
-        236259, "CARCHARGER-acchargingcontroller-123", "smart"
+        200001, "CARCHARGER-acchargingcontroller-123", "smart"
     )
 
     assert ok is True
     client._request.assert_awaited_once_with(
         "POST",
-        "v10/servicelocation/236259/homecontrol/smart/devices/CARCHARGER-acchargingcontroller-123/actions/setChargingMode",
+        "v10/servicelocation/200001/homecontrol/smart/devices/CARCHARGER-acchargingcontroller-123/actions/setChargingMode",
         json=[
             {
                 "spec": {
@@ -287,14 +287,14 @@ async def test_dashboard_solar_mode_does_not_write_min_surplus():
     client._request = AsyncMock(return_value=True)
 
     ok = await client.async_set_charging_mode(
-        236259, "CARCHARGER-acchargingcontroller-123", "solar"
+        200001, "CARCHARGER-acchargingcontroller-123", "solar"
     )
 
     assert ok is True
     client._request.assert_awaited_once()
     assert client._request.await_args.args == (
         "POST",
-        "v10/servicelocation/236259/homecontrol/smart/devices/CARCHARGER-acchargingcontroller-123/actions/setChargingMode",
+        "v10/servicelocation/200001/homecontrol/smart/devices/CARCHARGER-acchargingcontroller-123/actions/setChargingMode",
     )
 
 
@@ -309,12 +309,12 @@ async def test_dashboard_start_charging_action_payload():
     )
     client._request = AsyncMock(return_value=True)
 
-    ok = await client.async_start_charging(236259, "CARCHARGER-acchargingcontroller-123")
+    ok = await client.async_start_charging(200001, "CARCHARGER-acchargingcontroller-123")
 
     assert ok is True
     client._request.assert_awaited_once_with(
         "POST",
-        "v10/servicelocation/236259/homecontrol/smart/devices/CARCHARGER-acchargingcontroller-123/actions/startCharging",
+        "v10/servicelocation/200001/homecontrol/smart/devices/CARCHARGER-acchargingcontroller-123/actions/startCharging",
         json=[
             {
                 "spec": {
@@ -342,7 +342,7 @@ async def test_dashboard_start_charging_sends_requested_percentage():
     )
     client._request = AsyncMock(return_value=True)
 
-    assert await client.async_start_charging(236259, "device-1", 0) is True
+    assert await client.async_start_charging(200001, "device-1", 0) is True
 
     payload = client._request.await_args.kwargs["json"]
     assert payload[0]["values"] == [{"Integer": 0}]
@@ -354,13 +354,13 @@ async def test_dashboard_percentage_limit_action_payload_and_false_result():
     client = _client()
     client._request = AsyncMock(side_effect=[True, None])
 
-    assert await client.async_set_percentage_limit(236259, "device-1", "75") is True
-    assert await client.async_execute_device_action(236259, "device-1", "custom", []) is False
+    assert await client.async_set_percentage_limit(200001, "device-1", "75") is True
+    assert await client.async_execute_device_action(200001, "device-1", "custom", []) is False
 
     first_call = client._request.await_args_list[0]
     assert first_call.args == (
         "POST",
-        "v10/servicelocation/236259/homecontrol/smart/devices/device-1/actions/setPercentageLimit",
+        "v10/servicelocation/200001/homecontrol/smart/devices/device-1/actions/setPercentageLimit",
     )
     assert first_call.kwargs["json"][0]["values"] == [{"Integer": 75}]
 
@@ -376,12 +376,12 @@ async def test_dashboard_led_brightness_configuration_patch_payload():
     )
     client._request = AsyncMock(return_value=True)
 
-    ok = await client.async_set_led_brightness(236259, "LED-controller-123", 42)
+    ok = await client.async_set_led_brightness(200001, "LED-controller-123", 42)
 
     assert ok is True
     client._request.assert_awaited_once_with(
         "PATCH",
-        "v10/servicelocation/236259/homecontrol/smart/devices/LED-controller-123",
+        "v10/servicelocation/200001/homecontrol/smart/devices/LED-controller-123",
         json={
             "configurationProperties": [
                 {
@@ -405,12 +405,12 @@ async def test_dashboard_min_surplus_configuration_patch_payload():
     )
     client._request = AsyncMock(return_value=True)
 
-    ok = await client.async_set_min_surpluspct(236259, "device-1", 84)
+    ok = await client.async_set_min_surpluspct(200001, "device-1", 84)
 
     assert ok is True
     client._request.assert_awaited_once_with(
         "PATCH",
-        "v10/servicelocation/236259/homecontrol/smart/devices/device-1",
+        "v10/servicelocation/200001/homecontrol/smart/devices/device-1",
         json={
             "configurationProperties": [
                 {
@@ -435,12 +435,12 @@ async def test_dashboard_connector_max_current_configuration_patch_payload():
     )
     client._request = AsyncMock(return_value=True)
 
-    ok = await client.async_set_connector_max_current(236259, "device-1", 16)
+    ok = await client.async_set_connector_max_current(200001, "device-1", 16)
 
     assert ok is True
     client._request.assert_awaited_once_with(
         "PATCH",
-        "v10/servicelocation/236259/homecontrol/smart/devices/device-1",
+        "v10/servicelocation/200001/homecontrol/smart/devices/device-1",
         json={
             "configurationProperties": [
                 {
@@ -464,18 +464,18 @@ async def test_dashboard_pause_and_stop_action_payloads():
     )
     client._request = AsyncMock(return_value=True)
 
-    assert await client.async_pause_charging(236259, "device-1")
-    assert await client.async_stop_charging(236259, "device-1")
+    assert await client.async_pause_charging(200001, "device-1")
+    assert await client.async_stop_charging(200001, "device-1")
 
     client._request.assert_any_await(
         "POST",
-        "v10/servicelocation/236259/homecontrol/smart/devices/device-1/actions/pauseCharging",
+        "v10/servicelocation/200001/homecontrol/smart/devices/device-1/actions/pauseCharging",
         json=[],
         expected=(200, 201, 204),
     )
     client._request.assert_any_await(
         "POST",
-        "v10/servicelocation/236259/homecontrol/smart/devices/device-1/actions/stopCharging",
+        "v10/servicelocation/200001/homecontrol/smart/devices/device-1/actions/stopCharging",
         json=[],
         expected=(200, 201, 204),
     )
@@ -492,12 +492,12 @@ async def test_dashboard_smart_devices_uses_v10_homecontrol_endpoint():
     )
     client._request = AsyncMock(return_value=[{"id": "device-1"}])
 
-    devices = await client.async_get_smart_devices(236259)
+    devices = await client.async_get_smart_devices(200001)
 
     assert devices == [{"id": "device-1"}]
     client._request.assert_awaited_once_with(
         "GET",
-        "v10/servicelocation/236259/homecontrol/smart/devices",
+        "v10/servicelocation/200001/homecontrol/smart/devices",
         params={"excludedCategories": ""},
         return_json=True,
     )
@@ -956,14 +956,14 @@ async def test_dashboard_list_and_dict_methods_ignore_malformed_response_shapes(
     )
 
     assert await client.async_get_service_locations_full_details() is None
-    assert await client.async_get_highlevel_configuration(236259) is None
+    assert await client.async_get_highlevel_configuration(200001) is None
     assert await client.async_get_charging_station_details("SERIAL") is None
-    assert await client.async_get_smart_devices(236259) is None
-    assert await client.async_get_load_management(236259, "device-1") is None
+    assert await client.async_get_smart_devices(200001) is None
+    assert await client.async_get_load_management(200001, "device-1") is None
     with pytest.raises(SmappeeProtocolError, match="list of objects"):
         await client.async_get_recent_sessions("SERIAL")
-    assert await client.async_get_capacity_protection(236259) is None
-    assert await client.async_get_overload_protection(236259) is None
+    assert await client.async_get_capacity_protection(200001) is None
+    assert await client.async_get_overload_protection(200001) is None
 
 
 @pytest.mark.asyncio
@@ -1048,12 +1048,12 @@ async def test_dashboard_restart_charging_station_uses_v11_post():
     )
     client._request = AsyncMock(return_value=True)
 
-    ok = await client.async_restart_charging_station("6220017988")
+    ok = await client.async_restart_charging_station("6220000001")
 
     assert ok is True
     client._request.assert_awaited_once_with(
         "POST",
-        "v11/chargingstations/6220017988/restart",
+        "v11/chargingstations/6220000001/restart",
         json={},
         expected=(200, 201, 204),
     )
@@ -1096,7 +1096,7 @@ async def test_request_stats_count_endpoints_without_identifiers_and_rate_limits
     await client.async_get_charging_station_details("5010012345")
     await client.async_get_charging_station_details("5010067890")
     with pytest.raises(SmappeeRateLimitError):
-        await client.async_get_smart_devices(236259)
+        await client.async_get_smart_devices(200001)
 
     stats = client.request_stats
     assert stats.requests_by_endpoint == {

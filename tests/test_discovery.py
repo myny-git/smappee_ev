@@ -51,7 +51,7 @@ def test_build_topology_default_with_charging_station():
     topologies = build_topologies_from_full_details(
         [
             {
-                "id": 236259,
+                "id": 200001,
                 "uuid": "site-uuid",
                 "name": "Home",
                 "functionType": "DEFAULT",
@@ -64,9 +64,9 @@ def test_build_topology_default_with_charging_station():
 
     assert len(topologies) == 1
     topology = topologies[0]
-    assert topology.site_location_id == 236259
-    assert topology.control_location_id == 236259
-    assert topology.measurement_location_ids == [236259]
+    assert topology.site_location_id == 200001
+    assert topology.control_location_id == 200001
+    assert topology.measurement_location_ids == [200001]
     assert topology.charging_station_serial == "STATION123"
     assert topology.site_location_uuid == "site-uuid"
     assert topology.write_access is True
@@ -165,7 +165,7 @@ def test_build_topology_empty_uuid_is_none():
     topologies = build_topologies_from_full_details(
         [
             {
-                "id": 236259,
+                "id": 200001,
                 "uuid": "",
                 "functionType": "DEFAULT",
                 "chargingStation": {"serialNumber": "STATION123"},

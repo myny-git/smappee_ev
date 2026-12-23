@@ -37,12 +37,18 @@ Do you have Output Modules, Comfort Plugs, Smappee Switches, gas or water
 meters, a home battery, or several chargers, gateways or service locations?
 Your report helps add support for more Smappee hardware.
 
-1. Install 2026.12.3 or newer, restart Home Assistant and wait a few minutes.
+1. Install 2026.12.4 or newer, restart Home Assistant and wait a few minutes.
 2. Under **Settings → Devices & services → Smappee EV**, open the entry's menu
    and select **Download diagnostics**.
-3. Review the file, because both channels are public. Share it on
+3. Review the file, because both channels are public. Serial numbers show only
+   their first four digits. Share it on
    [GitHub Discussions](https://github.com/myny-git/smappee_ev/discussions) or
    [Discord][discord-url] with a short list of your Smappee hardware.
+
+## What's new in 2026.12.4
+
+- Diagnostics and logs show only the first four digits of serial numbers.
+  Use this version if you want to share a report.
 
 ## What's new in 2026.12.3
 
@@ -350,9 +356,10 @@ Check `configured_devices.available` to see whether a configuration was
 available from the cache or the download. When available, `items` lists
 recognised entries with zero-based indices. Under `sources`, each of
 `sensors`, `actuators` and `measurements` has its own `available` flag.
-For each available list, `count` covers all rows and `unrecognised_count`
-counts rows without a match in `items`. A count of zero means the list was
-empty. Unrecognised rows contribute only to the counts.
+For each available list, `count` covers all rows. Under `measurements`,
+`mapped_count` counts grid, solar, battery, charger and submeter rows that
+the integration already supports. `unrecognised_count` counts the remaining
+rows without a match in `items`. A count of zero means the list was empty.
 
 For gas and water meters, `meter_channels` shows the channel index, medium
 and recognised volume unit when available. For BESS devices,

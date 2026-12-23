@@ -784,7 +784,11 @@ async def test_configured_devices_distinguish_missing_empty_and_unknown_sources(
             1: {
                 "sensors": [{"type": "PULSE", "name": "private"}],
                 "actuators": [],
-                "measurements": [{"type": "STORAGE", "value": "private"}],
+                "measurements": [
+                    {"type": "STORAGE", "value": "private"},
+                    {"type": "PRIVATE"},
+                    None,
+                ],
             }
         },
     )
@@ -808,7 +812,12 @@ async def test_configured_devices_distinguish_missing_empty_and_unknown_sources(
         "sources": {
             "sensors": {"available": True, "count": 1, "unrecognised_count": 1},
             "actuators": {"available": True, "count": 0, "unrecognised_count": 0},
-            "measurements": {"available": True, "count": 1, "unrecognised_count": 1},
+            "measurements": {
+                "available": True,
+                "count": 3,
+                "mapped_count": 1,
+                "unrecognised_count": 2,
+            },
         },
     }
     assert missing == {"available": False}
