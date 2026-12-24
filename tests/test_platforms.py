@@ -146,7 +146,8 @@ async def test_platform_setup_accepts_typed_runtime_containers(hass: HomeAssista
 
     expectations = [
         (button, 5),
-        (binary_sensor, 3),  # MQTT connectivity plus both connector schedule groups
+        # MQTT + per-connector connectivity plus both connector schedule groups
+        (binary_sensor, 4),
         (light, 1),
         (number, 3),
         (select, 1),
@@ -161,6 +162,7 @@ async def test_platform_setup_accepts_typed_runtime_containers(hass: HomeAssista
         if platform is binary_sensor:
             assert {entity.translation_key for entity in entities} == {
                 "mqtt_connected",
+                "connector_connected",
                 "standard_charging_schedules_enabled",
                 "smart_charging_schedules_enabled",
             }
