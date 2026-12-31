@@ -1,6 +1,6 @@
-"""Entity ID changes on Home Assistant 2026.12 and later.
+"""Entity ID changes in place.
 
-Home Assistant 2026.12 changes an entity ID in place for entities that opt in,
+Home Assistant changes an entity ID in place for entities that opt in,
 instead of removing and re-adding them. A class that runs code when it is added
 must opt in itself; from Home Assistant 2027.11 the re-add fallback is gone.
 """
@@ -18,7 +18,6 @@ from homeassistant.core import State
 from homeassistant.helpers import entity as ha_entity, entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import EntityPlatform
-import pytest
 
 import custom_components.smappee_ev as integration
 from custom_components.smappee_ev.api.device_handle import SmappeeDeviceHandle
@@ -28,10 +27,7 @@ from custom_components.smappee_ev.models.state import ConnectorState, Integratio
 from custom_components.smappee_ev.switch import SmappeeChargingSwitch
 from tests.ha_common import MockConfigEntry, mock_restore_cache
 
-requires_readd = getattr(ha_entity, "_entity_class_requires_readd", None)
-pytestmark = pytest.mark.skipif(
-    requires_readd is None, reason="Home Assistant before 2026.12 always re-adds"
-)
+requires_readd = ha_entity._entity_class_requires_readd
 
 
 def _smappee_entity_classes() -> list[type[Entity]]:
@@ -46,7 +42,6 @@ def _smappee_entity_classes() -> list[type[Entity]]:
 
 def test_every_entity_class_changes_its_entity_id_in_place() -> None:
     """A class that runs code when added must opt in, or renames break from 2027.11."""
-    assert requires_readd is not None
 
     class Unmigrated(SmappeeChargingSwitch):
         async def async_added_to_hass(self) -> None:

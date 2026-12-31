@@ -21,12 +21,7 @@ from .api.device_handle import SmappeeDeviceHandle
 from .api.errors import SmappeeError
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import SmappeeCoordinator
-from .entity import (
-    SmappeeConnectorEntity,
-    SmappeeSiteEntity,
-    SmappeeStationRestEntity,
-    chain_entity_id_changed,
-)
+from .entity import SmappeeConnectorEntity, SmappeeSiteEntity, SmappeeStationRestEntity
 from .helpers import anonymize_uuid, site_device_identifier
 from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry
 from .models.state import IntegrationData, StationState
@@ -236,11 +231,9 @@ class SmappeeChargingSwitch(SmappeeConnectorEntity, SwitchEntity, RestoreEntity)
 
     @callback
     @override
-    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
-        self, old_entity_id: str
-    ) -> None:
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Change the entity ID in place: restored values do not depend on it."""
-        chain_entity_id_changed(super(), old_entity_id)
+        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:

@@ -11,7 +11,7 @@ from .api.device_handle import SmappeeDeviceHandle
 from .api.errors import SmappeeError
 from .const import CHARGING_MODES, DOMAIN
 from .coordinator import SmappeeCoordinator
-from .entity import SmappeeConnectorEntity, chain_entity_id_changed
+from .entity import SmappeeConnectorEntity
 from .models.runtime_data import SmappeeEvConfigEntry
 from .models.state import ConnectorState, IntegrationData
 from .state_updates import async_write, update_connector
@@ -112,11 +112,9 @@ class SmappeeModeSelect(SmappeeConnectorEntity, SelectEntity, RestoreEntity):
 
     @callback
     @override
-    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
-        self, old_entity_id: str
-    ) -> None:
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Change the entity ID in place: restored values do not depend on it."""
-        chain_entity_id_changed(super(), old_entity_id)
+        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:  # RestoreEntity

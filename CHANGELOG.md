@@ -9,6 +9,11 @@ where the bug report, testing notes or design discussion can be found.
 
 ## [Unreleased]
 
+### Breaking change
+
+- Requires Home Assistant 2026.12 or newer. Update Home Assistant before
+  installing this release.
+
 ### Capacity protection
 
 - Added a switch per site that turns Smappee's maximum capacity limit on or off,

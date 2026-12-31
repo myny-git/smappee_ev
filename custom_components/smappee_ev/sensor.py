@@ -42,7 +42,6 @@ from .entity import (
     SmappeeConnectorMqttEntity,
     SmappeeSiteEntity,
     SmappeeSitePowerEntity,
-    chain_entity_id_changed,
 )
 from .helpers import (
     NO_RESET_EVIDENCE,
@@ -499,11 +498,9 @@ class RestoredEnergyStationSensor(SmappeeSitePowerEntity, RestoreSensor):
 
     @callback
     @override
-    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
-        self, old_entity_id: str
-    ) -> None:
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Change the entity ID in place: restored values do not depend on it."""
-        chain_entity_id_changed(super(), old_entity_id)
+        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -580,11 +577,9 @@ class RestoredEnergyConnectorSensor(SmappeeConnectorMqttEntity, RestoreSensor):
 
     @callback
     @override
-    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
-        self, old_entity_id: str
-    ) -> None:
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Change the entity ID in place: restored values do not depend on it."""
-        chain_entity_id_changed(super(), old_entity_id)
+        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -1251,11 +1246,9 @@ class SmappeeEVCCStateSensor(SmappeeConnectorMqttEntity, RestoreSensor):
 
     @callback
     @override
-    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
-        self, old_entity_id: str
-    ) -> None:
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Change the entity ID in place: restored values do not depend on it."""
-        chain_entity_id_changed(super(), old_entity_id)
+        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -1335,11 +1328,9 @@ class SmappeeEvseStatusSensor(SmappeeConnectorMqttEntity, RestoreSensor):
 
     @callback
     @override
-    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
-        self, old_entity_id: str
-    ) -> None:
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Change the entity ID in place: restored values do not depend on it."""
-        chain_entity_id_changed(super(), old_entity_id)
+        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -1421,11 +1412,9 @@ class ConnectorSessionEnergySensor(SmappeeConnectorEntity, RestoreSensor):
 
     @callback
     @override
-    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
-        self, old_entity_id: str
-    ) -> None:
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Change the entity ID in place: restored values do not depend on it."""
-        chain_entity_id_changed(super(), old_entity_id)
+        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:

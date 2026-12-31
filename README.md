@@ -5,8 +5,7 @@
 
 ## About
 
-This integration requires Home Assistant 2026.11 or newer. From the January
-release (2027.1.0), it requires Home Assistant 2026.12 or newer.
+This integration requires Home Assistant 2026.12 or newer.
 
 This Home Assistant integration provides extended local control and monitoring for Smappee EV chargers, including charging modes, current limits, availability control, LED brightness, and status feedback. It is intended for users who want to integrate their Smappee EV charger more deeply into Home Assistant, EVCC, or other energy management setups. Depending on your device and configuration, energy-related data may also be available.
 

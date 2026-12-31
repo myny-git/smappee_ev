@@ -21,12 +21,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .api.device_handle import SmappeeDeviceHandle
 from .const import DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT, DOMAIN
 from .coordinator import SmappeeCoordinator
-from .entity import (
-    SmappeeConnectorEntity,
-    SmappeeSiteEntity,
-    SmappeeStationRestEntity,
-    chain_entity_id_changed,
-)
+from .entity import SmappeeConnectorEntity, SmappeeSiteEntity, SmappeeStationRestEntity
 from .models.runtime_data import SmappeeEvConfigEntry
 from .models.state import ConnectorState, IntegrationData, StationState
 from .registry import async_migrate_site_setting_ids, site_setting_unique_id
@@ -298,11 +293,9 @@ class SmappeeCombinedCurrentSlider(SmappeeConnectorEntity, _BaseNumber):
 
     @callback
     @override
-    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
-        self, old_entity_id: str
-    ) -> None:
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Change the entity ID in place: restored values do not depend on it."""
-        chain_entity_id_changed(super(), old_entity_id)
+        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:  # RestoreEntity
@@ -471,11 +464,9 @@ class SmappeeMinSurplusPctNumber(SmappeeConnectorEntity, _BaseNumber):
 
     @callback
     @override
-    def async_entity_id_changed(  # type: ignore[misc,unused-ignore]  # base hook: HA 2026.12+
-        self, old_entity_id: str
-    ) -> None:
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Change the entity ID in place: restored values do not depend on it."""
-        chain_entity_id_changed(super(), old_entity_id)
+        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:  # RestoreEntity
