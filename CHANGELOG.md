@@ -9,6 +9,11 @@ where the bug report, testing notes or design discussion can be found.
 
 ## [Unreleased]
 
+## [2027.1.0] - 2027-01-02
+
+This release adds a switch for Smappee's maximum capacity and requires
+Home Assistant 2026.12.
+
 ### Breaking change
 
 - Requires Home Assistant 2026.12 or newer. Update Home Assistant before
