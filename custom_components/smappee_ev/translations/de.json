@@ -346,6 +346,9 @@
       }
     },
     "switch": {
+      "capacity_protection": {
+        "name": "Maximale Kapazität aktivieren"
+      },
       "station_available": {
         "name": "Station verfügbar"
       },

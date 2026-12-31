@@ -190,7 +190,28 @@ Defines the maximum current in Ampere for the connector. This number is used to 
 | `switch.smappee_ev_YOURSERIAL_charging_1` | EVCC-friendly switch: on sets `STANDARD`, off pauses charging. |
 | `button.smappee_ev_YOURSERIAL_restart_charging_station` | Restart the charging station. |
 | `switch.smappee_ev_YOURSERIAL_offline_charging` | Enable offline charging mode, in case the Smappee is offline. |
+| `switch.smappee_ev_YOURSERIAL_capacity_protection` | Turn Smappee's maximum capacity limit on or off for the whole site. See [Capacity protection](#capacity-protection). |
 | `lock.smappee_ev_YOURSERIAL_cable_lock` | Disabled by default. Enable manually in the entity settings only if your station supports cable locking (socket version), then add to your dashboard if desired. Does not work on fixed-cable models; hardware support is not detected automatically. Unavailable without a reported lock state. Existing cable lock entities are disabled once on upgrade and can then be re-enabled. |
+
+#### Capacity protection
+
+While this switch is on, Smappee lowers the charging current itself to keep the
+site below `number.smappee_ev_YOURSERIAL_capacity_maximum_power`. The current you
+set for the connector stays unchanged, so the car can charge slower than that
+number shows.
+
+> **Warning:** While the switch is off, Smappee no longer guards the maximum
+> capacity. You must then keep your consumption below the limit yourself, for
+> example with an automation. Otherwise your peak demand, and the capacity tariff
+> based on it, can go up.
+
+- There is one switch per site, also with several charging stations.
+- Switching keeps the maximum capacity set in Smappee, and changing the maximum
+  capacity keeps the switch as it is. If Smappee does not report the current
+  settings, the action fails and nothing is changed.
+- The state is unknown until Smappee reports it.
+- The overload protection of the main circuit breaker is a separate setting that
+  this switch does not change.
 
 ## Sensor Entities
 

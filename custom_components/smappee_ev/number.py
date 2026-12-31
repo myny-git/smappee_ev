@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 import logging
 from typing import Any, override
 
-from aiohttp import ClientError
 from homeassistant.components.number import (
     NumberDeviceClass,
     NumberEntity,
@@ -19,7 +19,6 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api.device_handle import SmappeeDeviceHandle
-from .api.errors import SmappeeError
 from .const import DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT, DOMAIN
 from .coordinator import SmappeeCoordinator
 from .entity import (
@@ -28,24 +27,19 @@ from .entity import (
     SmappeeStationRestEntity,
     chain_entity_id_changed,
 )
-from .models.runtime_data import SmappeeEvConfigEntry, SmappeeSiteRuntime
-from .models.state import ConnectorState, DashboardObject, IntegrationData, StationState
+from .models.runtime_data import SmappeeEvConfigEntry
+from .models.state import ConnectorState, IntegrationData, StationState
 from .registry import async_migrate_site_setting_ids, site_setting_unique_id
+from .site_settings import (
+    COMMAND_ERRORS,
+    async_read_protection,
+    dashboard_coord_for_site,
+    service_failed,
+)
 from .state_updates import async_write, update_connector, update_station
 
 _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 1
-
-
-_COMMAND_ERRORS = (SmappeeError, ClientError, TimeoutError, RuntimeError, ValueError)
-
-
-def _service_failed(method: str, err: object, *, connector: bool = False) -> HomeAssistantError:
-    return HomeAssistantError(
-        translation_domain=DOMAIN,
-        translation_key="connector_service_failed" if connector else "station_service_failed",
-        translation_placeholders={"method_name": method, "error": str(err)},
-    )
 
 
 async def _async_number_write[T](
@@ -54,8 +48,8 @@ async def _async_number_write[T](
     """Translate command failures while preserving authentication and cancellation."""
     try:
         return await async_write(action, refresh)
-    except _COMMAND_ERRORS as err:
-        raise _service_failed(method, err, connector=connector) from err
+    except COMMAND_ERRORS as err:
+        raise service_failed(method, err, connector=connector) from err
 
 
 async def _async_protection_active(dashboard: Any, sid: int, method: str) -> bool:
@@ -65,16 +59,10 @@ async def _async_protection_active(dashboard: Any, sid: int, method: str) -> boo
     since the last refresh, would switch the protection on or off as a side
     effect of changing its limit, for example after it was changed in the app.
     """
-    if getattr(dashboard, "monitoring_only", False) is True:
-        # The write is refused anyway; do not spend a cloud request first.
-        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="mqtt_only")
-    try:
-        payload: DashboardObject | None = await getattr(dashboard, method)(sid)
-    except _COMMAND_ERRORS as err:
-        raise _service_failed(method, err) from err
-    active = payload.get("active") if isinstance(payload, dict) else None
+    payload = await async_read_protection(dashboard, sid, method)
+    active = payload.get("active")
     if not isinstance(active, bool):
-        raise _service_failed(method, "Dashboard did not report whether the protection is on")
+        raise service_failed(method, "Dashboard did not report whether the protection is on")
     return active
 
 
@@ -82,17 +70,8 @@ async def _async_offline_charging_config(api_client: SmappeeDeviceHandle) -> tup
     """Read the offline charging settings, translating failures for the UI."""
     try:
         return await api_client.get_offline_charging_config()
-    except _COMMAND_ERRORS as err:
-        raise _service_failed("get_offline_charging_config", err) from err
-
-
-def _dashboard_coord_for_site(site: SmappeeSiteRuntime) -> SmappeeCoordinator | None:
-    """Return a station coordinator that can serve site-scoped Dashboard settings."""
-    for bucket in site.stations.values():
-        coord = bucket.station_coordinator
-        if coord is not None and getattr(coord, "dashboard_client", None) is not None:
-            return coord
-    return None
+    except COMMAND_ERRORS as err:
+        raise service_failed("get_offline_charging_config", err) from err
 
 
 async def async_setup_entry(
@@ -107,12 +86,13 @@ async def async_setup_entry(
     entities: list[NumberEntity] = []
     for sid, site in (runtime.sites or {}).items():
         sid_int = int(sid)
-        dashboard_coord = _dashboard_coord_for_site(site)
+        dashboard_coord = dashboard_coord_for_site(site)
         if dashboard_coord is not None:
             entities.append(
                 SmappeeCapacityMaximumPowerNumber(
                     coordinator=dashboard_coord,
                     sid=sid_int,
+                    write_lock=site.capacity_protection_lock,
                 )
             )
             entities.append(
@@ -534,6 +514,7 @@ class SmappeeCapacityMaximumPowerNumber(SmappeeSiteEntity[SmappeeCoordinator], _
         coordinator: SmappeeCoordinator,
         sid: int,
         station_uuid: str | None = None,
+        write_lock: asyncio.Lock | None = None,
     ) -> None:
         SmappeeSiteEntity.__init__(
             self,
@@ -541,6 +522,7 @@ class SmappeeCapacityMaximumPowerNumber(SmappeeSiteEntity[SmappeeCoordinator], _
             sid,
             unique_suffix="number:capacity_maximum_power",
         )
+        self._write_lock = write_lock or asyncio.Lock()
         self._attr_unique_id = site_setting_unique_id(sid, "capacity_maximum_power")
         self._post_init(UnitOfPower.KILO_WATT, 0, 25, 0.1)
 
@@ -578,20 +560,22 @@ class SmappeeCapacityMaximumPowerNumber(SmappeeSiteEntity[SmappeeCoordinator], _
                 translation_key="station_unavailable",
             )
         power_kw = round(max(0.0, float(value)), 1)
-        active = await _async_protection_active(
-            dashboard, self._sid, "async_get_capacity_protection"
-        )
-        await _async_number_write(
-            dashboard.async_set_capacity_protection(self._sid, active, power_kw),
-            self.coordinator.async_schedule_dashboard_refresh,
-            "async_set_capacity_protection",
-        )
-        # Show the on/off state Smappee just reported and the write confirmed.
-        update_station(
-            self.coordinator,
-            capacity_maximum_power_kw=power_kw,
-            capacity_protection_active=active,
-        )
+        # The capacity protection switch writes the same Dashboard setting.
+        async with self._write_lock:
+            active = await _async_protection_active(
+                dashboard, self._sid, "async_get_capacity_protection"
+            )
+            await _async_number_write(
+                dashboard.async_set_capacity_protection(self._sid, active, power_kw),
+                self.coordinator.async_schedule_dashboard_refresh,
+                "async_set_capacity_protection",
+            )
+            # Show the on/off state Smappee just reported and the write confirmed.
+            update_station(
+                self.coordinator,
+                capacity_maximum_power_kw=power_kw,
+                capacity_protection_active=active,
+            )
 
 
 class SmappeeOverloadMaximumLoadNumber(SmappeeSiteEntity[SmappeeCoordinator], _BaseNumber):

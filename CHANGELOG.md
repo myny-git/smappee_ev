@@ -9,6 +9,17 @@ where the bug report, testing notes or design discussion can be found.
 
 ## [Unreleased]
 
+### Capacity protection
+
+- Added a switch per site that turns Smappee's maximum capacity limit on or off,
+  like the Smappee app does. The maximum capacity itself stays unchanged. While
+  the switch is off, Smappee no longer guards the capacity and you must do so
+  yourself. ([#246](https://github.com/myny-git/smappee_ev/issues/246))
+
+### Diagnostics
+
+- Include the capacity protection state and the maximum capacity per station.
+
 ## [2026.12.4] - 2026-12-23
 
 This release hides more of your serial numbers in diagnostics and logs.
