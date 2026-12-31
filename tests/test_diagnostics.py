@@ -186,6 +186,8 @@ def mock_runtime_data():
             mqtt_connected=True,
             available=False,
             led_brightness=50,
+            capacity_protection_active=False,
+            capacity_maximum_power_kw=5.1,
             grid_power_total=1000,
             pv_power_total=2000,
             house_consumption_power=500,
@@ -422,6 +424,8 @@ class TestDiagnostics:
         assert station["station_handle"]["serial_id"] == "STAT***"
         assert station["available"] is False
         assert station["led_brightness"] == 50
+        assert station["capacity_protection_active"] is False
+        assert station["capacity_maximum_power_kw"] == 5.1
         assert station["grid_power_total"] == 1000
         assert station["pv_power_total"] == 2000
         assert station["house_consumption_power"] == 500

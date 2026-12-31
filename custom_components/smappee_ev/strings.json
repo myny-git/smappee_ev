@@ -346,6 +346,9 @@
       }
     },
     "switch": {
+      "capacity_protection": {
+        "name": "Capacity protection"
+      },
       "station_available": {
         "name": "Station available"
       },

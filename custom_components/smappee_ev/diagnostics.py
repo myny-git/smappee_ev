@@ -1328,6 +1328,8 @@ async def async_get_config_entry_diagnostics(
                     "api_available": st.api_available if st else None,
                     "dashboard_available": st.dashboard_available if st else None,
                     "led_brightness": st.led_brightness if st else None,
+                    "capacity_protection_active": st.capacity_protection_active if st else None,
+                    "capacity_maximum_power_kw": st.capacity_maximum_power_kw if st else None,
                     "dashboard_led_device_id": _obfuscate(
                         st.dashboard_led_device_id if st else None
                     ),

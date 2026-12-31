@@ -104,6 +104,9 @@ class SmappeeSiteRuntime:
     site_coordinator: SmappeeSiteCoordinator | None = None
     stations: dict[str, SmappeeStationRuntime] = field(default_factory=dict)
     output_coordinator: OutputCoordinator | None = None
+    # Held while reading and writing back the capacity protection settings, which
+    # the limit number and the on/off switch change in one shared Dashboard write.
+    capacity_protection_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 @dataclass

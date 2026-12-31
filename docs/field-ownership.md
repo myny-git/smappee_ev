@@ -59,7 +59,7 @@ per-field freshness clock.
 | `cable_locked` | Dashboard, Command | Dashboard writes only when the key is present. |
 | `offline_charging_enabled`, `offline_failsafe_current_a` | Dashboard, Command | The write carries both; a command reads both from Smappee first and changes only its own. |
 | `capacity_maximum_power_kw`, `overload_maximum_load_a` | Dashboard, Command | |
-| `capacity_protection_active`, `overload_protection_active` | Dashboard, Command | A limit command reads the flag from Smappee first and sends it back unchanged. |
+| `capacity_protection_active`, `overload_protection_active` | Dashboard, Command | A limit command reads the flag from Smappee first and sends it back unchanged. The capacity switch does the reverse: it reads the limit and changes only the flag. One lock per site covers the read and the write of both capacity commands. |
 | `station_features`, `maximum_capacity_a`, `dashboard_charging_station_details` | Dashboard | |
 
 ## Connector

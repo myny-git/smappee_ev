@@ -1,4 +1,4 @@
-# Home Assistant 2026.11, the minimum supported release, requires Python 3.14.2.
+# Home Assistant 2026.12, the minimum supported release, requires Python 3.14.2.
 target-version = "py314"
 line-length = 100
 

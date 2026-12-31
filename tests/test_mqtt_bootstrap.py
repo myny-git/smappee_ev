@@ -511,6 +511,14 @@ async def test_domain_service_and_site_number_blocked(hass, entry, snapshot):
             )
             with pytest.raises(HomeAssistantError):
                 await entity.async_set_native_value(5)
+        toggle = switch.SmappeeCapacityProtectionSwitch(
+            coordinator=cached.sites[1].stations["station-1"].station_coordinator,
+            sid=1,
+            write_lock=cached.sites[1].capacity_protection_lock,
+        )
+        with pytest.raises(HomeAssistantError) as err:
+            await toggle.async_turn_off()
+        assert err.value.translation_key == "mqtt_only"
         api._session.request.assert_not_called()
     finally:
         await async_shutdown_runtime_resources(cached)

@@ -72,9 +72,9 @@ _SITE_SETTING_ID = re.compile(
 )
 
 
-def site_setting_unique_id(sid: int, metric: str) -> str:
+def site_setting_unique_id(sid: int, metric: str, platform: str = "number") -> str:
     """Identify site settings independently of gateway and charging station."""
-    return f"{sid}:site-{sid}:number:{metric}"
+    return f"{sid}:site-{sid}:{platform}:{metric}"
 
 
 @callback

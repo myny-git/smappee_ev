@@ -183,6 +183,13 @@
       }
     },
     "switch": {
+      "capacity_protection": {
+        "default": "mdi:shield-off-outline",
+        "state": {
+          "off": "mdi:shield-off-outline",
+          "on": "mdi:shield-check"
+        }
+      },
       "evcc_charging": {
         "default": "mdi:ev-station"
       },

@@ -3,6 +3,6 @@
 ############################################################
 # Dependabot skips this file. When the minimum in hacs.json changes, update
 # both pins together and keep requirements-mqtt-test.txt in sync.
-pytest-homeassistant==2026.11.3
-homeassistant==2026.11.3
+pytest-homeassistant==2026.12.0
+homeassistant==2026.12.0
 -r requirements-test-tools.txt
