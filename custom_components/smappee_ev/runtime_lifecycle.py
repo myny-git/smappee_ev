@@ -10,7 +10,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .models.runtime_data import RuntimeData, SmappeeEvConfigEntry
+from .models.runtime_data import OutputRuntime, RuntimeData, SmappeeEvConfigEntry
 from .mqtt_setup import iter_mqtt_clients
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ def register_runtime_stop_cleanup(
 
 
 async def async_shutdown_coordinator(
-    coordinator: DataUpdateCoordinator[Any] | None, label: str
+    coordinator: DataUpdateCoordinator[Any] | OutputRuntime | None, label: str
 ) -> None:
     """Shut one coordinator down; a failure must not stop the remaining cleanup."""
     if coordinator is None:

@@ -89,3 +89,12 @@ def test_state_updates_does_not_import_coordinator_even_for_type_checking():
     imports = _module_imports(PACKAGE_ROOT / "state_updates.py", f"{PACKAGE}.state_updates")
 
     assert f"{PACKAGE}.coordinator" not in imports
+
+
+def test_runtime_data_does_not_import_output_module_even_for_type_checking():
+    """OutputCoordinator imports the runtime models, directly and through mqtt_setup."""
+    imports = _module_imports(
+        PACKAGE_ROOT / "models" / "runtime_data.py", f"{PACKAGE}.models.runtime_data"
+    )
+
+    assert f"{PACKAGE}.output_module" not in imports

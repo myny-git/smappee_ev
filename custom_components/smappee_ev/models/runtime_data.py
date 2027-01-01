@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE
@@ -18,9 +18,9 @@ from .state import HighLevelConfigMap
 
 if TYPE_CHECKING:
     from ..api.device_handle import SmappeeDeviceHandle
+    from ..api.output_mqtt import OutputSubscription
     from ..coordinator import SmappeeSiteCoordinator, SmappeeStationCoordinator
     from ..coordinators.status import SmappeeStatusCoordinator
-    from ..output_module import OutputCoordinator
 
 type MqttRuntimeValue = SmappeeMqtt | list[SmappeeMqtt] | None
 
@@ -88,6 +88,28 @@ class SmappeeStationRuntime:
     offline_charging_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
+class OutputRuntime(Protocol):
+    """What the runtime needs from OutputCoordinator, without an import cycle."""
+
+    messages: dict[str, OutputSubscription]
+    device_identifiers: set[str]
+
+    @property
+    def data(self) -> Mapping[tuple[str, str], object]: ...
+
+    def state(self, key: tuple[str, str]) -> bool | None: ...
+
+    def alias(self, key: tuple[str, str]) -> str: ...
+
+    def diagnostics(self) -> dict[str, Any]: ...
+
+    def stop(self) -> None: ...
+
+    async def async_refresh(self) -> None: ...
+
+    async def async_shutdown(self) -> None: ...
+
+
 @dataclass
 class SmappeeSiteRuntime:
     """Runtime objects for one site/service location."""
@@ -105,7 +127,7 @@ class SmappeeSiteRuntime:
     mqtt_clients: MqttRuntimeValue = None
     site_coordinator: SmappeeSiteCoordinator | None = None
     stations: dict[str, SmappeeStationRuntime] = field(default_factory=dict)
-    output_coordinator: OutputCoordinator | None = None
+    output_coordinator: OutputRuntime | None = None
     # Held while reading and writing back the capacity protection settings, which
     # the limit number and the on/off switch change in one shared Dashboard write.
     capacity_protection_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
