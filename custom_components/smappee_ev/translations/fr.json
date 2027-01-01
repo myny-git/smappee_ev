@@ -512,6 +512,9 @@
       "session_energy": {
         "name": "Session"
       },
+      "session_rfid": {
+        "name": "Carte RFID"
+      },
       "connection_mode": {
         "name": "Mode de connexion",
         "state": {

@@ -512,6 +512,9 @@
       "session_energy": {
         "name": "Sessie"
       },
+      "session_rfid": {
+        "name": "RFID-kaart"
+      },
       "connection_mode": {
         "name": "Verbindingsmodus",
         "state": {

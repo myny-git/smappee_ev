@@ -499,6 +499,7 @@ configuration. Diagnostics do not include these credentials.
 - **EVCC Status** to represent the connector status similar as the dashboard
 - **Always-on power** sensor for the site's background or standby consumption, based on the MQTT `alwaysOn` value
 - **Session energy** sensor per connector: shows the latest Smappee cloud charging session energy in kWh and exposes the session metadata as attributes
+- **RFID card** sensor per connector (disabled by default): shows the card of the running session and is empty when no session is running or no card was used. Enable it to [identify vehicles in EVCC](docs/EVCC.md#identify-vehicles-by-rfid-card). Card numbers are personal and appear in the Home Assistant history.
 - **Support Grid** sensor per connector: shows the maximum grid assistance current (A) configured on the charger
 - **Charging mode** is correctly restored from Home Assistant's persistent state after a restart (MQTT confirms or corrects it shortly after boot)
 

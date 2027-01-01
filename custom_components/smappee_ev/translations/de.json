@@ -512,6 +512,9 @@
       "session_energy": {
         "name": "Sitzung"
       },
+      "session_rfid": {
+        "name": "RFID-Karte"
+      },
       "connection_mode": {
         "name": "Verbindungsmodus",
         "state": {

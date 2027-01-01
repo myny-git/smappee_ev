@@ -142,6 +142,40 @@ chargers:
         jq: .state | tonumber
         timeout: 10s
 ```
+
+### Identify vehicles by RFID card
+
+If each car has its own RFID card, EVCC can use the card to select the vehicle.
+
+1. Enable the **RFID card** sensor of the connector in Home Assistant. It is
+   disabled by default.
+2. Add `identify` to the custom charger above. Copy the entity ID from the sensor's settings:
+
+```yaml
+    identify:
+      source: http
+      uri: http://192.168.LOCALIP:8123/api/states/sensor.YOUR_RFID_CARD_SENSOR
+      method: GET
+      auth:
+        type: bearer
+        token: YOUR BEARER TOKEN HERE
+      jq: if .state == "unknown" or .state == "unavailable" then "" else .state end
+      timeout: 10s
+```
+
+3. Add the card number to the vehicle in EVCC:
+
+```yaml
+vehicles:
+  - name: Ford_explorer
+    # keep your existing vehicle settings
+    identifiers:
+      - "YOUR_CARD_NUMBER"
+```
+
+The card appears about 20 seconds after the session starts, or later if the
+Smappee Dashboard lags behind.
+
 ## 🔌 YAML Example: circuits configuration for peak shaving / load balancing ??
 
 ```yaml

@@ -47,6 +47,7 @@ from .entity import (
 from .helpers import (
     NO_RESET_EVIDENCE,
     ResetEvidence,
+    charging_session_phase,
     format_as_hms,
     next_total_increasing,
     safe_sum,
@@ -137,6 +138,7 @@ def _site_entities(sid: int, site: SmappeeSiteRuntime) -> list[SensorEntity]:
             entities.append(SmappeeEVCCStateSensor(coord, client, sid_int, st_uuid, cuuid))
             entities.append(SmappeeEvseStatusSensor(coord, client, sid_int, st_uuid, cuuid))
             entities.append(ConnectorSessionEnergySensor(coord, client, sid_int, st_uuid, cuuid))
+            entities.append(ConnectorSessionRfidSensor(coord, client, sid_int, st_uuid, cuuid))
             entities.extend(
                 ConnectorMeasurementSensor(coord, client, sid_int, st_uuid, cuuid, description)
                 for description in CONNECTOR_MEASUREMENTS
@@ -1385,53 +1387,10 @@ def _newest_session(sessions: list[dict[str, Any]]) -> dict[str, Any]:
     return max(sessions, key=started)
 
 
-class ConnectorSessionEnergySensor(SmappeeConnectorEntity, RestoreSensor):
-    """Energy reported for the current or most recent cloud charging session."""
+class ConnectorSessionEntity(SmappeeConnectorEntity):
+    """Find the recent cloud charging session that belongs to this connector."""
 
-    # The duration changes on every update while charging; keep it out of history.
-    _unrecorded_attributes = frozenset(
-        {"session_queried_at", "duration_minutes", "duration_formatted"}
-    )
-
-    _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_state_class = SensorStateClass.TOTAL
-    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
-    _attr_translation_key = "session_energy"
-
-    def __init__(
-        self,
-        c: SmappeeCoordinator,
-        api: SmappeeDeviceHandle,
-        sid: int,
-        station_uuid: str,
-        uuid: str,
-    ) -> None:
-        SmappeeConnectorEntity.__init__(
-            self, c, api, sid, station_uuid, uuid, unique_suffix="sensor:session_energy"
-        )
-        self.api_client = api
-        self._reported_session: tuple[dict[str, Any], bool] | None = None
-
-    @callback
-    @override
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Change the entity ID in place: restored values do not depend on it."""
-        super().async_entity_id_changed(old_entity_id)
-
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Resume from the last reported session, so a restart cannot step back."""
-        await super().async_added_to_hass()
-        last_data = await self.async_get_last_sensor_data()
-        last_state = await self.async_get_last_state()
-        energy = _coerce_float(last_data.native_value) if last_data else None
-        raw_reset = (
-            last_state.attributes.get(SensorEntityStateAttribute.LAST_RESET) if last_state else None
-        )
-        last_reset = dt_util.parse_datetime(raw_reset) if isinstance(raw_reset, str) else None
-        if energy is not None and last_reset is not None and self._reported_session is None:
-            restored = {"energy": energy, "from": int(last_reset.timestamp() * 1000)}
-            self._reported_session = (restored, False)
+    api_client: SmappeeDeviceHandle
 
     @override
     async def async_update(self) -> None:
@@ -1520,6 +1479,55 @@ class ConnectorSessionEnergySensor(SmappeeConnectorEntity, RestoreSensor):
         if len(self.coordinator.connector_clients) == 1 and with_energy:
             return _newest_session(with_energy), False
         return {}, False
+
+
+class ConnectorSessionEnergySensor(ConnectorSessionEntity, RestoreSensor):
+    """Energy reported for the current or most recent cloud charging session."""
+
+    # The duration changes on every update while charging; keep it out of history.
+    _unrecorded_attributes = frozenset(
+        {"session_queried_at", "duration_minutes", "duration_formatted"}
+    )
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_translation_key = "session_energy"
+
+    def __init__(
+        self,
+        c: SmappeeCoordinator,
+        api: SmappeeDeviceHandle,
+        sid: int,
+        station_uuid: str,
+        uuid: str,
+    ) -> None:
+        SmappeeConnectorEntity.__init__(
+            self, c, api, sid, station_uuid, uuid, unique_suffix="sensor:session_energy"
+        )
+        self.api_client = api
+        self._reported_session: tuple[dict[str, Any], bool] | None = None
+
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Change the entity ID in place: restored values do not depend on it."""
+        super().async_entity_id_changed(old_entity_id)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Resume from the last reported session, so a restart cannot step back."""
+        await super().async_added_to_hass()
+        last_data = await self.async_get_last_sensor_data()
+        last_state = await self.async_get_last_state()
+        energy = _coerce_float(last_data.native_value) if last_data else None
+        raw_reset = (
+            last_state.attributes.get(SensorEntityStateAttribute.LAST_RESET) if last_state else None
+        )
+        last_reset = dt_util.parse_datetime(raw_reset) if isinstance(raw_reset, str) else None
+        if energy is not None and last_reset is not None and self._reported_session is None:
+            restored = {"energy": energy, "from": int(last_reset.timestamp() * 1000)}
+            self._reported_session = (restored, False)
 
     def _session_to_report(self) -> tuple[dict[str, Any], bool]:
         """Return the session to report, never stepping back to older data.
@@ -1627,3 +1635,45 @@ class ConnectorSessionEnergySensor(SmappeeConnectorEntity, RestoreSensor):
             attrs["to"] = end_time.isoformat()
 
         return attrs
+
+
+class ConnectorSessionRfidSensor(ConnectorSessionEntity, SensorEntity):
+    """RFID card of the running charging session, for example to identify the car."""
+
+    _attr_translation_key = "session_rfid"
+    # A card number is personal, and its state is kept in the history.
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self,
+        c: SmappeeCoordinator,
+        api: SmappeeDeviceHandle,
+        sid: int,
+        station_uuid: str,
+        uuid: str,
+    ) -> None:
+        super().__init__(c, api, sid, station_uuid, uuid, unique_suffix="sensor:session_rfid")
+        self.api_client = api
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return the card, but never that of a session that already ended."""
+        conn = self._conn_state
+        if conn and (
+            charging_session_phase(conn.session_state, conn.status_current, conn.session_cause)
+            == "finished"
+        ):
+            # MQTT reports the end before the Dashboard session list does.
+            return None
+        session = self._active_session_match()[0]
+        status = session.get("status")
+        if isinstance(status, str) and status.strip():
+            if charging_session_phase(status, None, None) == "finished":
+                return None
+        elif session.get("to"):
+            return None
+        card = session.get("rfid")
+        if isinstance(card, bool) or not isinstance(card, str | int):
+            return None
+        return str(card).strip() or None

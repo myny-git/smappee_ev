@@ -9,6 +9,13 @@ where the bug report, testing notes or design discussion can be found.
 
 ## [Unreleased]
 
+### Charging sessions
+
+- Add an optional **RFID card** sensor for each connector. It shows the card of
+  the running session, for example to identify the vehicle in EVCC. The sensor
+  is disabled by default because card numbers are personal
+  ([Discussion #382](https://github.com/myny-git/smappee_ev/discussions/382)).
+
 ## [2027.1.0] - 2027-01-01
 
 This release adds a switch for Smappee's maximum capacity and requires

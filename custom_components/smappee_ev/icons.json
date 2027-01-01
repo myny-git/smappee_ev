@@ -178,6 +178,9 @@
       "session_energy": {
         "default": "mdi:counter"
       },
+      "session_rfid": {
+        "default": "mdi:card-account-details-outline"
+      },
       "support_grid": {
         "default": "mdi:transmission-tower-export"
       }
