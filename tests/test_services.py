@@ -1,4 +1,5 @@
 # tests/test_services.py
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.config_entries import ConfigEntryState
@@ -960,9 +961,15 @@ class TestServiceHandlers:
 class TestServiceRegistration:
     """Test cases for service registration."""
 
-    def test_register_services(self, mock_hass):
+    def test_register_services(self, mock_hass, caplog):
         """Test service registration."""
+        caplog.set_level(logging.DEBUG, logger=services.__name__)
         services.async_setup_services(mock_hass)
+        assert (
+            services.__name__,
+            logging.DEBUG,
+            "Registering charging actions",
+        ) in caplog.record_tuples
 
         # Check that all services were registered
         assert mock_hass.services.async_register.call_count == 6

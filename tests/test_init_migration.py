@@ -61,7 +61,7 @@ async def test_cable_lock_upgrade_is_scoped_and_preserves_later_opt_in(hass):
         "lock", DOMAIN, "456:serial:station:lock:cable_lock", config_entry=other
     )
 
-    assert await async_migrate_entry(hass, entry)
+    assert await async_migrate_entry(hass, entry) is None
     assert entry.version == 7
     assert registry.async_get(cable.entity_id).disabled_by == er.RegistryEntryDisabler.INTEGRATION
     assert registry.async_get(user_disabled.entity_id).disabled_by == er.RegistryEntryDisabler.USER
@@ -69,7 +69,7 @@ async def test_cable_lock_upgrade_is_scoped_and_preserves_later_opt_in(hass):
     assert registry.async_get(other_lock.entity_id).disabled_by is None
 
     registry.async_update_entity(cable.entity_id, disabled_by=None)
-    assert await async_migrate_entry(hass, entry)
+    assert await async_migrate_entry(hass, entry) is None
     assert registry.async_get(cable.entity_id).disabled_by is None
 
 
@@ -101,7 +101,7 @@ class TestMigration:
         result = await async_migrate_entry(hass, entry)
 
         # Verify migration succeeded
-        assert result is True
+        assert result is None
 
         # Verify update_interval was removed from both data and options
         async_update_mock.assert_called_once()
@@ -138,7 +138,7 @@ class TestMigration:
         result = await async_migrate_entry(hass, entry)
 
         # Verify migration succeeded
-        assert result is True
+        assert result is None
 
         async_update_mock.assert_called_once()
         call_kwargs = async_update_mock.call_args[1]
@@ -165,7 +165,7 @@ class TestMigration:
 
         result = await async_migrate_entry(hass, entry)
 
-        assert result is True
+        assert result is None
         async_update_mock.assert_called_once()
         call_kwargs = async_update_mock.call_args[1]
         assert call_kwargs["data"]["username"] == "test_user"
@@ -197,7 +197,7 @@ class TestMigration:
         result = await async_migrate_entry(hass, entry)
 
         # Verify migration succeeded
-        assert result is True
+        assert result is None
 
         # Verify update was performed to bump version
         async_update_mock.assert_called_once()
@@ -230,7 +230,7 @@ class TestMigration:
 
         result = await async_migrate_entry(hass, entry)
 
-        assert result is True
+        assert result is None
         async_update_mock.assert_called_once()
         call_kwargs = async_update_mock.call_args[1]
         assert call_kwargs["version"] == 7

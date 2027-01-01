@@ -17,7 +17,7 @@ from custom_components.smappee_ev.coordinators.status import (
 from custom_components.smappee_ev.models.runtime_data import RuntimeData
 from custom_components.smappee_ev.runtime_lifecycle import async_shutdown_runtime_resources
 from tests import test_mqtt_bootstrap as bootstrap
-from tests.ha_common import MockConfigEntry, async_fire_time_changed, device_info_fields
+from tests.ha_common import MockConfigEntry, async_fire_time_changed
 
 entry = bootstrap.entry
 online = bootstrap.online
@@ -59,7 +59,7 @@ async def test_pending_status_request_does_not_block_setup_and_is_cancelled_on_u
             return_value=session,
         ),
     ):
-        assert await asyncio.wait_for(async_setup_entry(hass, entry), timeout=1)
+        assert await asyncio.wait_for(async_setup_entry(hass, entry), timeout=1) is None
         await asyncio.wait_for(started.wait(), timeout=1)
         start_mqtt.assert_called_once()
         assert entry.runtime_data.status_coordinator is not None
@@ -187,8 +187,8 @@ async def test_accounts_have_independent_status_entities_and_devices(hass):
         coordinators.append(coord)
         status = binary_sensor.SmappeeServiceStatusSensor(coord, "api")
         incidents = sensor.SmappeeActiveIncidentsSensor(coord)
-        device = devices.async_get_or_create(
-            config_entry_id=entry.entry_id, **device_info_fields(status.device_info)
+        device = devices.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id, device_info=status.device_info
         )
         registered_devices.append(device.id)
         for platform, entity in (("binary_sensor", status), ("sensor", incidents)):

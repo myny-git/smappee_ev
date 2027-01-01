@@ -78,20 +78,20 @@ async def test_async_unload_entry_handles_missing_invalid_and_active_runtime(has
     class EntryWithoutRuntime:
         entry_id = "missing-runtime"
 
-    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    hass.config_entries.async_unload_platforms_or_raise = AsyncMock(return_value=None)
     hass.services.async_register(DOMAIN, "start_charging", MagicMock())
 
-    assert await async_unload_entry(hass, EntryWithoutRuntime()) is True
+    assert await async_unload_entry(hass, EntryWithoutRuntime()) is None
     assert hass.services.has_service(DOMAIN, "start_charging")
 
     invalid_entry = MagicMock()
     invalid_entry.entry_id = "invalid-runtime"
     invalid_entry.runtime_data = object()
 
-    assert await async_unload_entry(hass, invalid_entry) is True
+    assert await async_unload_entry(hass, invalid_entry) is None
     assert hass.services.has_service(DOMAIN, "start_charging")
 
-    hass.config_entries.async_unload_platforms.return_value = False
+    hass.config_entries.async_unload_platforms_or_raise.side_effect = ConfigEntryError()
     with raises_translated(ConfigEntryError, "unload_failed"):
         await async_unload_entry(hass, invalid_entry)
     assert hass.services.has_service(DOMAIN, "start_charging")
@@ -121,7 +121,7 @@ async def test_cancelled_unload_does_not_cancel_runtime_shutdown(hass):
     runtime.status_coordinator = MagicMock(async_shutdown=slow_shutdown)
     entry = MagicMock(entry_id="entry", runtime_data=runtime)
 
-    with patch.object(hass.config_entries, "async_unload_platforms", AsyncMock(return_value=True)):
+    with patch.object(hass.config_entries, "async_unload_platforms_or_raise", return_value=None):
         unload = asyncio.create_task(async_unload_entry(hass, entry))
         await started.wait()
         unload.cancel()

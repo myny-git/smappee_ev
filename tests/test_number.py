@@ -24,7 +24,6 @@ from custom_components.smappee_ev.number import (
     async_setup_entry,
 )
 from tests.factories import make_connector_runtime, make_site_runtime, make_station_runtime
-from tests.ha_common import device_info_fields
 
 
 @pytest.mark.parametrize(
@@ -745,7 +744,7 @@ async def test_async_setup_entry_adds_connector_numbers(hass, coordinator, api_c
     station_client = MagicMock(spec=SmappeeDeviceHandle)
     station_client.serial = "STATION123"
     station_client.connector_number = None
-    runtime = MagicMock(spec=RuntimeData)
+    runtime = RuntimeData(api=MagicMock(), sites={}, mqtt={})
     runtime.sites = {
         1: make_site_runtime(
             site_location_id=1,
@@ -802,7 +801,7 @@ async def test_async_setup_entry_adds_site_dashboard_numbers_once(hass, dashboar
     other_coordinator.station_client.charging_station_serial = "STATION456"
     other_coordinator.station_client.service_location_id = 317444
 
-    runtime = MagicMock(spec=RuntimeData)
+    runtime = RuntimeData(api=MagicMock(), sites={}, mqtt={})
     runtime.sites = {
         317418: make_site_runtime(
             site_location_id=317418,
@@ -836,14 +835,13 @@ async def test_async_setup_entry_adds_site_dashboard_numbers_once(hass, dashboar
     overload = [e for e in entities if isinstance(e, SmappeeOverloadMaximumLoadNumber)]
     assert len(capacity) == 1
     assert len(overload) == 1
-    assert device_info_fields(capacity[0].device_info)["identifiers"] == {(DOMAIN, "site:317418")}
-    assert device_info_fields(overload[0].device_info)["identifiers"] == {(DOMAIN, "site:317418")}
+    assert capacity[0].device_info.as_dict()["identifiers"] == {(DOMAIN, "site:317418")}
+    assert overload[0].device_info.as_dict()["identifiers"] == {(DOMAIN, "site:317418")}
 
 
 @pytest.mark.asyncio
 async def test_async_setup_entry_handles_empty_sites(hass):
-    runtime = MagicMock(spec=RuntimeData)
-    runtime.sites = {}
+    runtime = RuntimeData(api=MagicMock(), sites={}, mqtt={})
     entry = MagicMock(spec=ConfigEntry)
     entry.entry_id = "number-test-entry"
     entry.runtime_data = runtime

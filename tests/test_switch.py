@@ -22,7 +22,7 @@ from tests.factories import make_connector_runtime, make_site_runtime, make_stat
 @pytest.fixture
 def mock_runtime_data():
     """Create mock runtime data."""
-    runtime = MagicMock(spec=RuntimeData)
+    runtime = RuntimeData(api=MagicMock(), sites={}, mqtt={})
     connector_1 = MagicMock()
     connector_2 = MagicMock()
     runtime.sites = {
@@ -127,8 +127,7 @@ class TestSwitchPlatform:
     @pytest.mark.asyncio
     async def test_async_setup_entry_no_sites(self, hass: HomeAssistant):
         """Test switch platform setup with no sites."""
-        runtime = MagicMock(spec=RuntimeData)
-        runtime.sites = {}
+        runtime = RuntimeData(api=MagicMock(), sites={}, mqtt={})
 
         entry = MagicMock(spec=ConfigEntry)
         entry.runtime_data = runtime
@@ -143,8 +142,7 @@ class TestSwitchPlatform:
     @pytest.mark.asyncio
     async def test_async_setup_entry_empty_sites(self, hass: HomeAssistant):
         """Test switch platform setup with empty sites."""
-        runtime = MagicMock(spec=RuntimeData)
-        runtime.sites = {}
+        runtime = RuntimeData(api=MagicMock(), sites={}, mqtt={})
 
         entry = MagicMock(spec=ConfigEntry)
         entry.runtime_data = runtime

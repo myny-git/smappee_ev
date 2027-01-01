@@ -27,7 +27,7 @@ from tests.factories import make_connector_runtime, make_site_runtime, make_stat
 @pytest.fixture
 def mock_runtime_data():
     """Create mock runtime data."""
-    runtime = MagicMock(spec=RuntimeData)
+    runtime = RuntimeData(api=MagicMock(), sites={}, mqtt={})
     runtime.sites = {
         12345: make_site_runtime(
             site_location_id=12345,
@@ -90,8 +90,7 @@ class TestLockPlatform:
     @pytest.mark.asyncio
     async def test_async_setup_entry_no_sites(self, hass: HomeAssistant):
         """Test lock platform setup with no sites."""
-        runtime = MagicMock(spec=RuntimeData)
-        runtime.sites = {}
+        runtime = RuntimeData(api=MagicMock(), sites={}, mqtt={})
 
         entry = MagicMock(spec=ConfigEntry)
         entry.runtime_data = runtime

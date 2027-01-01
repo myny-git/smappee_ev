@@ -30,8 +30,4 @@ updates:
     ignore:
       # Keep the MQTT smoke test on the same minimum release.
       - dependency-name: "homeassistant"
-      # The Home Assistant test fixtures patch a function removed in habluetooth 10.
-      # Remove this together with the pin in requirements-test-tools.txt.
-      - dependency-name: "habluetooth"
-        versions: [">=10"]
 

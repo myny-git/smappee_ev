@@ -94,8 +94,8 @@ class SmappeeDeviceHandle:
             raise
         except (aiohttp.ClientError, RuntimeError, TimeoutError, TypeError, ValueError) as err:
             raise RuntimeError(
-                f"Dashboard action {method_name} failed for device {device_id}"
-            ) from err
+                f"Dashboard device action {method_name} failed ({type(err).__name__})"
+            ) from None
         if not success:
             raise RuntimeError(f"Dashboard action {method_name} returned no success")
         return True
@@ -123,8 +123,8 @@ class SmappeeDeviceHandle:
             raise
         except (aiohttp.ClientError, RuntimeError, TimeoutError, TypeError, ValueError) as err:
             raise RuntimeError(
-                f"Dashboard charger availability failed for station {station_serial}"
-            ) from err
+                f"Dashboard charger availability failed ({type(err).__name__})"
+            ) from None
         if not success:
             raise RuntimeError("Dashboard charger availability returned no success")
         return True
@@ -145,7 +145,7 @@ class SmappeeDeviceHandle:
         except ConfigEntryAuthFailed:
             raise
         except (aiohttp.ClientError, RuntimeError, TimeoutError, TypeError, ValueError) as err:
-            raise RuntimeError(f"Dashboard cable lock failed for station {station_serial}") from err
+            raise RuntimeError(f"Dashboard cable lock failed ({type(err).__name__})") from None
         if not success:
             raise RuntimeError("Dashboard cable lock returned no success")
         return True
@@ -167,8 +167,8 @@ class SmappeeDeviceHandle:
             raise
         except (aiohttp.ClientError, RuntimeError, TimeoutError, TypeError, ValueError) as err:
             raise RuntimeError(
-                f"Dashboard charging station restart failed for station {station_serial}"
-            ) from err
+                f"Dashboard charging station restart failed ({type(err).__name__})"
+            ) from None
         if not success:
             raise RuntimeError("Dashboard charging station restart returned no success")
         return True
@@ -276,15 +276,15 @@ class SmappeeDeviceHandle:
 
     async def set_brightness(self, brightness: int) -> None:
         await self._require_dashboard_action("async_set_led_brightness", int(brightness))
-        _LOGGER.info("LED brightness set successfully to %d%% via Dashboard v10", brightness)
+        _LOGGER.debug("LED brightness set successfully to %d%% via Dashboard v10", brightness)
 
     async def set_min_surpluspct(self, min_surpluspct: int) -> None:
         await self._require_dashboard_action("async_set_min_surpluspct", int(min_surpluspct))
-        _LOGGER.info("min.surpluspct set successfully to %d%% via Dashboard v10", min_surpluspct)
+        _LOGGER.debug("min.surpluspct set successfully to %d%% via Dashboard v10", min_surpluspct)
 
     async def set_connector_max_current(self, max_current_a: int) -> None:
         await self._require_dashboard_action("async_set_connector_max_current", int(max_current_a))
-        _LOGGER.info(
+        _LOGGER.debug(
             "connector max current set successfully to %d A via Dashboard v10", max_current_a
         )
 
@@ -403,8 +403,8 @@ class SmappeeDeviceHandle:
             raise
         except (aiohttp.ClientError, RuntimeError, TimeoutError, TypeError, ValueError) as err:
             raise RuntimeError(
-                f"Dashboard offline charging failed for station {station_serial}"
-            ) from err
+                f"Dashboard offline charging failed ({type(err).__name__})"
+            ) from None
         if not success:
             raise RuntimeError("Dashboard offline charging returned no success")
         _LOGGER.debug(
@@ -431,7 +431,9 @@ class SmappeeDeviceHandle:
         except ConfigEntryAuthFailed:
             raise
         except (aiohttp.ClientError, RuntimeError, TimeoutError, TypeError, ValueError) as err:
-            raise RuntimeError(f"Dashboard recent sessions fetch failed: {err}") from err
+            raise RuntimeError(
+                f"Dashboard recent sessions fetch failed ({type(err).__name__})"
+            ) from None
 
     def _check_write_allowed(self) -> None:
         if getattr(self.dashboard_client, "monitoring_only", False) is True:

@@ -435,55 +435,16 @@ async def prepare_site_topologies(
     if not topologies:
         return None, None
 
-    ordered = sorted(topologies, key=_topology_sort_key)
-    primary = ordered[0]
-    site_sid = primary.site_location_id
-    if any(topology.site_location_id != site_sid for topology in ordered):
-        raise ValueError("Cannot prepare topologies from different physical sites together")
-
-    measurement_sids = list(
-        dict.fromkeys(
-            measurement_sid
-            for topology in ordered
-            for measurement_sid in topology.measurement_location_ids
-        )
-    )
-    highlevel_configs = await dashboard_fetch_highlevel_configs(dashboard_client, measurement_sids)
+    site, mqtt_serial = await discover_site(topologies, dashboard_client)
+    if site is None:
+        return None, None
+    primary = min(topologies, key=_topology_sort_key)
+    site_sid = site.site_location_id
+    stations = site.stations
+    highlevel_configs = site.highlevel_configs
     site_highlevel_configs, station_highlevel_configs = split_highlevel_configs_by_scope(
         highlevel_configs
     )
-
-    station_candidates: list[tuple[SmappeeLocationTopology, dict[str, SmappeeStationRuntime]]] = []
-    serials: list[str] = []
-    for topology in ordered:
-        stations, serial_str = await _prepare_control_stations(
-            topology,
-            dashboard_client,
-            station_highlevel_configs,
-        )
-        if stations:
-            station_candidates.append((topology, stations))
-        serials.append(serial_str)
-
-    stations = _deduplicate_stations(station_candidates)
-    if not stations:
-        return None, None
-    _log_station_runtime_shape("merged-site", stations)
-
-    site = SmappeeSiteRuntime(
-        site_location_id=site_sid,
-        site_name=primary.site_name,
-        site_function_type=primary.site_function_type,
-        site_uuid=primary.site_location_uuid,
-        gateway_serial=primary.site_gateway_serial,
-        gateway_type=primary.site_gateway_type,
-        control_location_ids=list(dict.fromkeys(t.control_location_id for t in ordered)),
-        measurement_location_ids=measurement_sids,
-        tracking_serials=_tracking_serials_for_topologies(ordered),
-        highlevel_configs=highlevel_configs,
-        stations=stations,
-    )
-
     site_coordinator = await _create_site_coordinator(
         hass,
         topology=primary,
@@ -504,21 +465,15 @@ async def prepare_site_topologies(
             start_tracking=start_runtime,
         )
         coordinators_ready = True
-        mqtt_specs = mqtt_specs_from_highlevel_configs(highlevel_configs)
-        serial_str = (
-            primary.site_gateway_serial
-            or next((serial for serial in serials if serial), None)
-            or f"smappee-{site_sid}"
-        )
         mqtt = setup_mqtt(
             hass,
             primary.site_location_uuid or primary.control_location_uuid,
-            serial_str,
+            mqtt_serial,
             site_sid,
             stations,
             client_id_prefix,
             update_interval,
-            mqtt_specs=mqtt_specs,
+            mqtt_specs=mqtt_specs_from_highlevel_configs(highlevel_configs),
             tracking_serials=site.tracking_serials,
             site_coordinator=site_coordinator,
             background_tasks=background_tasks,
@@ -542,3 +497,62 @@ async def prepare_site_topologies(
     site.site_coordinator = site_coordinator
     site.mqtt_clients = mqtt
     return site, mqtt
+
+
+async def discover_site(
+    topologies: list[SmappeeLocationTopology],
+    dashboard_client: SmappeeDashboardClient | None,
+) -> tuple[SmappeeSiteRuntime | None, str]:
+    """Read the hardware inventory without starting polling or MQTT clients."""
+    ordered = sorted(topologies, key=_topology_sort_key)
+    primary = ordered[0]
+    site_sid = primary.site_location_id
+    if any(topology.site_location_id != site_sid for topology in ordered):
+        raise ValueError("Cannot prepare topologies from different physical sites together")
+
+    measurement_sids = list(
+        dict.fromkeys(
+            measurement_sid
+            for topology in ordered
+            for measurement_sid in topology.measurement_location_ids
+        )
+    )
+    highlevel_configs = await dashboard_fetch_highlevel_configs(dashboard_client, measurement_sids)
+    _, station_highlevel_configs = split_highlevel_configs_by_scope(highlevel_configs)
+
+    station_candidates: list[tuple[SmappeeLocationTopology, dict[str, SmappeeStationRuntime]]] = []
+    serials: list[str] = []
+    for topology in ordered:
+        stations, serial_str = await _prepare_control_stations(
+            topology,
+            dashboard_client,
+            station_highlevel_configs,
+        )
+        if stations:
+            station_candidates.append((topology, stations))
+        serials.append(serial_str)
+
+    stations = _deduplicate_stations(station_candidates)
+    if not stations:
+        return None, ""
+    _log_station_runtime_shape("merged-site", stations)
+
+    site = SmappeeSiteRuntime(
+        site_location_id=site_sid,
+        site_name=primary.site_name,
+        site_function_type=primary.site_function_type,
+        site_uuid=primary.site_location_uuid,
+        gateway_serial=primary.site_gateway_serial,
+        gateway_type=primary.site_gateway_type,
+        control_location_ids=list(dict.fromkeys(t.control_location_id for t in ordered)),
+        measurement_location_ids=measurement_sids,
+        tracking_serials=_tracking_serials_for_topologies(ordered),
+        highlevel_configs=highlevel_configs,
+        stations=stations,
+    )
+    mqtt_serial = (
+        primary.site_gateway_serial
+        or next((serial for serial in serials if serial), None)
+        or f"smappee-{site_sid}"
+    )
+    return site, mqtt_serial

@@ -267,6 +267,11 @@ class SmappeeMqtt:
             _LOGGER.warning("MQTT runner stopped unexpectedly: %s", err)
             self._notify_conn(False)
 
+    def retire(self) -> None:
+        """Disconnect a replaced client without reporting an outage for its successor."""
+        self._on_conn = None
+        self.begin_shutdown()
+
     def begin_shutdown(self) -> None:
         """Synchronously request MQTT shutdown from HA stop callbacks."""
         self._stop.set()

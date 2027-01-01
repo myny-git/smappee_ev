@@ -406,12 +406,15 @@ class SmappeeDashboardClient:
                 if response.status >= 500:
                     raise SmappeeServerError(f"Dashboard unavailable (HTTP {response.status})")
                 yield response
-        except ValueError as err:
-            raise SmappeeProtocolError("Dashboard returned invalid JSON") from err
-        except aiohttp.ContentTypeError as err:
-            raise SmappeeProtocolError("Dashboard returned an unexpected content type") from err
+        # aiohttp exceptions may include the raw URL, identifiers and query.
+        except ValueError:
+            raise SmappeeProtocolError("Dashboard returned invalid JSON") from None
+        except aiohttp.ContentTypeError:
+            raise SmappeeProtocolError("Dashboard returned an unexpected content type") from None
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise SmappeeConnectionError("Dashboard connection failed") from err
+            raise SmappeeConnectionError(
+                f"Dashboard connection failed ({type(err).__name__})"
+            ) from None
 
     async def _request(
         self,
@@ -453,8 +456,9 @@ class SmappeeDashboardClient:
             )
         except (aiohttp.ClientError, TimeoutError) as err:
             raise SmappeeConnectionError(
-                f"Dashboard request failed ({method} {url}): {err}"
-            ) from err
+                f"Dashboard request failed ({endpoint_template(method, path)}, "
+                f"{type(err).__name__})"
+            ) from None
 
         async with self._response(response_context) as resp:
             if resp.status in (401, 403) and retry_auth:
@@ -612,7 +616,7 @@ class SmappeeDashboardClient:
         active: bool,
         capacity_maximum_power_kw: float,
     ) -> None:
-        capacity_maximum_power_kw = round(float(capacity_maximum_power_kw), 1)
+        # Only the number entity rounds input. A toggle must preserve the reported limit.
         payload = {
             "locationId": int(service_location_id),
             "active": bool(active),

@@ -66,8 +66,8 @@ rules:
   docs-troubleshooting: done
   docs-use-cases: done
   dynamic-devices:
-    status: todo
-    comment: Newly added sites, charging stations, connectors, or LED modules are only discovered after reloading the config entry. Runtime topology rediscovery and dynamic entity creation are not implemented yet.
+    status: done
+    comment: Periodic Dashboard scans add sites, stations, connectors, LED controls and CT submeters without reloading. Output Module inventory updates add new switches. Missing devices are retained.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done

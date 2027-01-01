@@ -148,12 +148,13 @@ class TestErrorHandling:
         entry.runtime_data = runtime
 
         # Mock config entry unload
-        with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
+        with patch.object(
+            hass.config_entries, "async_unload_platforms_or_raise", return_value=None
+        ):
             # Call unload_entry - should handle the MQTT stop exception
             result = await async_unload_entry(hass, entry)
 
-            # Should still return True despite the exception
-            assert result is True
+            assert result is None
 
             # Verify stop was called
             mqtt_client.stop.assert_called_once()
@@ -180,12 +181,13 @@ class TestErrorHandling:
         entry.runtime_data = runtime
 
         # Mock config entry unload
-        with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
+        with patch.object(
+            hass.config_entries, "async_unload_platforms_or_raise", return_value=None
+        ):
             # Call unload_entry - should await the coroutine
             result = await async_unload_entry(hass, entry)
 
-            # Should return True
-            assert result is True
+            assert result is None
 
             # Verify stop was called
             mqtt_client.stop.assert_called_once()
@@ -239,12 +241,13 @@ class TestErrorHandling:
         entry.runtime_data = runtime
 
         # Mock config entry unload
-        with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
+        with patch.object(
+            hass.config_entries, "async_unload_platforms_or_raise", return_value=None
+        ):
             # Call unload_entry - should handle the coordinator shutdown exception
             result = await async_unload_entry(hass, entry)
 
-            # Should still return True despite the exception
-            assert result is True
+            assert result is None
 
             # Verify shutdown was called
             coordinator.async_shutdown.assert_called_once()
@@ -313,12 +316,13 @@ class TestErrorHandling:
         entry.entry_id = "test_entry_id"
 
         # Mock config entry unload
-        with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
+        with patch.object(
+            hass.config_entries, "async_unload_platforms_or_raise", return_value=None
+        ):
             # Call unload_entry - should handle the missing runtime_data gracefully
             result = await async_unload_entry(hass, entry)
 
-            # Should still return True
-            assert result is True
+            assert result is None
 
     @pytest.mark.asyncio
     async def test_unload_entry_runtime_data_not_instance(self, hass):
@@ -329,16 +333,17 @@ class TestErrorHandling:
         entry.runtime_data = "not_a_runtime_data_instance"  # String, not RuntimeData
 
         # Mock config entry unload
-        with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
+        with patch.object(
+            hass.config_entries, "async_unload_platforms_or_raise", return_value=None
+        ):
             # Call unload_entry - should handle the invalid runtime_data gracefully
             result = await async_unload_entry(hass, entry)
 
-            # Should still return True
-            assert result is True
+            assert result is None
 
     @pytest.mark.asyncio
     async def test_unload_entry_unload_platforms_failure(self, hass):
-        """Test async_unload_entry when async_unload_platforms fails."""
+        """Test async_unload_entry when async_unload_platforms_or_raise fails."""
         # Create a mock config entry
         entry = MagicMock()
         entry.entry_id = "test_entry_id"
@@ -349,7 +354,11 @@ class TestErrorHandling:
         # Mock config entry unload to fail
         # A translated reason instead of Home Assistant's generic one.
         with (
-            patch.object(hass.config_entries, "async_unload_platforms", return_value=False),
+            patch.object(
+                hass.config_entries,
+                "async_unload_platforms_or_raise",
+                side_effect=ConfigEntryError(),
+            ),
             raises_translated(ConfigEntryError, "unload_failed"),
         ):
             await async_unload_entry(hass, entry)
@@ -368,15 +377,16 @@ class TestErrorHandling:
         entry.runtime_data = RuntimeData(api=MagicMock(), sites={}, mqtt={})
 
         # Mock config entry unload
-        with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
+        with patch.object(
+            hass.config_entries, "async_unload_platforms_or_raise", return_value=None
+        ):
             # Setup registered service sentinel
             hass.services.async_register("smappee_ev", "start_charging", MagicMock())
 
             # Call unload_entry
             result = await async_unload_entry(hass, entry)
 
-            # Should return True
-            assert result is True
+            assert result is None
 
             # Verify services remain registered domain-wide after unload.
             assert hass.services.has_service("smappee_ev", "start_charging")

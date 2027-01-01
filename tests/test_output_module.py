@@ -141,8 +141,8 @@ async def test_two_stations_share_modules(hass, entry):
     assert c.device_info == d.device_info
     assert a.device_info.via_device_id == parent.id
     devices = [
-        registry.async_get_or_create(
-            config_entry_id=config.entry_id, **entity.device_info.as_dict()
+        registry.async_get_or_create_from_info(
+            config_entry_id=config.entry_id, device_info=entity.device_info
         )
         for entity in (a, b, c, d)
     ]

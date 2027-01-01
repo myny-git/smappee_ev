@@ -11,9 +11,9 @@ from .api.device_handle import SmappeeDeviceHandle
 from .api.errors import SmappeeError
 from .const import DEFAULT_LED_BRIGHTNESS
 from .coordinator import SmappeeCoordinator
-from .entity import SmappeeLedEntity
+from .entity import SmappeeLedEntity, register_site_entities
 from .helpers import station_action_error
-from .models.runtime_data import SmappeeEvConfigEntry
+from .models.runtime_data import SmappeeEvConfigEntry, SmappeeSiteRuntime
 from .models.state import IntegrationData
 from .state_updates import async_write, update_station
 
@@ -29,24 +29,27 @@ async def async_setup_entry(
     runtime = config_entry.runtime_data
 
     entities: list[LightEntity] = []
-    for sid, site in (runtime.sites or {}).items():
-        sid_int = int(sid)
-        for st_uuid, bucket in site.stations.items():
-            coord = bucket.station_coordinator
-            st_client = bucket.station_client
-            if coord is None or st_client is None:
-                continue
-            if bucket.connectors:
-                entities.append(
-                    SmappeeLedLight(
-                        coordinator=coord,
-                        api_client=st_client,
-                        sid=sid_int,
-                        station_uuid=st_uuid,
-                    )
-                )
+    register_site_entities(runtime, async_add_entities, _site_entities, entities)
 
-    async_add_entities(entities, False)
+
+def _site_entities(sid: int, site: SmappeeSiteRuntime) -> list[LightEntity]:
+    entities: list[LightEntity] = []
+    sid_int = int(sid)
+    for st_uuid, bucket in site.stations.items():
+        coord = bucket.station_coordinator
+        st_client = bucket.station_client
+        if coord is None or st_client is None:
+            continue
+        if bucket.connectors:
+            entities.append(
+                SmappeeLedLight(
+                    coordinator=coord,
+                    api_client=st_client,
+                    sid=sid_int,
+                    station_uuid=st_uuid,
+                )
+            )
+    return entities
 
 
 class SmappeeLedLight(SmappeeLedEntity, LightEntity):

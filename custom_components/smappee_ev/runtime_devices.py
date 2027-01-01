@@ -64,7 +64,9 @@ def _remove_legacy_led_controller_devices(
         registry.async_remove_device(device.id)
 
 
-def register_runtime_devices(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> None:
+def register_runtime_devices(
+    hass: HomeAssistant, entry: SmappeeEvConfigEntry, *, initial: bool = True
+) -> None:
     """Ensure the registry contains the real Smappee hierarchy.
 
     Sites and charging stations are regular devices; connectors are child devices
@@ -75,7 +77,8 @@ def register_runtime_devices(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
     if hass.config_entries.async_get_entry(entry.entry_id) is None:
         return
     registry = dr.async_get(hass)
-    _remove_legacy_led_controller_devices(registry, entry)
+    if initial:
+        _remove_legacy_led_controller_devices(registry, entry)
     plans, reserved_identifiers = _register_sites_and_stations(registry, entry)
     blocked = blocked_connector_conversions(registry, entry.entry_id, plans, reserved_identifiers)
     for plan in plans:

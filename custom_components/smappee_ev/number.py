@@ -21,8 +21,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .api.device_handle import SmappeeDeviceHandle
 from .const import DEFAULT_MAX_CURRENT, DEFAULT_MIN_CURRENT, DOMAIN
 from .coordinator import SmappeeCoordinator
-from .entity import SmappeeConnectorEntity, SmappeeSiteEntity, SmappeeStationRestEntity
-from .models.runtime_data import SmappeeEvConfigEntry
+from .entity import (
+    SmappeeConnectorEntity,
+    SmappeeSiteEntity,
+    SmappeeStationRestEntity,
+    register_site_entities,
+)
+from .models.runtime_data import SmappeeEvConfigEntry, SmappeeSiteRuntime
 from .models.state import ConnectorState, IntegrationData, StationState
 from .registry import async_migrate_site_setting_ids, site_setting_unique_id
 from .site_settings import (
@@ -79,75 +84,79 @@ async def async_setup_entry(
     runtime = config_entry.runtime_data
 
     entities: list[NumberEntity] = []
-    for sid, site in (runtime.sites or {}).items():
-        sid_int = int(sid)
-        dashboard_coord = dashboard_coord_for_site(site)
-        if dashboard_coord is not None:
+    register_site_entities(runtime, async_add_entities, _site_entities, entities)
+
+
+def _site_entities(sid: int, site: SmappeeSiteRuntime) -> list[NumberEntity]:
+    entities: list[NumberEntity] = []
+    sid_int = int(sid)
+    dashboard_coord = dashboard_coord_for_site(site)
+    if dashboard_coord is not None:
+        entities.append(
+            SmappeeCapacityMaximumPowerNumber(
+                coordinator=dashboard_coord,
+                sid=sid_int,
+                write_lock=site.capacity_protection_lock,
+            )
+        )
+        entities.append(
+            SmappeeOverloadMaximumLoadNumber(
+                coordinator=dashboard_coord,
+                sid=sid_int,
+            )
+        )
+
+    for st_uuid, bucket in site.stations.items():
+        coord = bucket.station_coordinator
+        if coord is None:
+            continue
+        conns = {key: conn.connector_client for key, conn in bucket.connectors.items()}
+
+        if getattr(coord, "dashboard_client", None) is not None:
+            st_client: SmappeeDeviceHandle | None = bucket.station_client or getattr(
+                coord, "station_client", None
+            )
+            if st_client is not None:
+                entities.append(
+                    SmappeeOfflineFailsafeCurrentNumber(
+                        coordinator=coord,
+                        api_client=st_client,
+                        sid=sid_int,
+                        station_uuid=st_uuid,
+                        write_lock=bucket.offline_charging_lock,
+                    )
+                )
+
+        # Per connector
+        for cuuid, client in (conns or {}).items():
             entities.append(
-                SmappeeCapacityMaximumPowerNumber(
-                    coordinator=dashboard_coord,
+                SmappeeCombinedCurrentSlider(
+                    coordinator=coord,
+                    api_client=client,
                     sid=sid_int,
-                    write_lock=site.capacity_protection_lock,
+                    station_uuid=st_uuid,
+                    connector_uuid=cuuid,
                 )
             )
             entities.append(
-                SmappeeOverloadMaximumLoadNumber(
-                    coordinator=dashboard_coord,
+                SmappeeConnectorMaxCurrentNumber(
+                    coordinator=coord,
+                    api_client=client,
                     sid=sid_int,
+                    station_uuid=st_uuid,
+                    connector_uuid=cuuid,
                 )
             )
-
-        for st_uuid, bucket in site.stations.items():
-            coord = bucket.station_coordinator
-            if coord is None:
-                continue
-            conns = {key: conn.connector_client for key, conn in bucket.connectors.items()}
-
-            if getattr(coord, "dashboard_client", None) is not None:
-                st_client: SmappeeDeviceHandle | None = bucket.station_client or getattr(
-                    coord, "station_client", None
+            entities.append(
+                SmappeeMinSurplusPctNumber(
+                    coordinator=coord,
+                    api_client=client,
+                    sid=sid_int,
+                    station_uuid=st_uuid,
+                    connector_uuid=cuuid,
                 )
-                if st_client is not None:
-                    entities.append(
-                        SmappeeOfflineFailsafeCurrentNumber(
-                            coordinator=coord,
-                            api_client=st_client,
-                            sid=sid_int,
-                            station_uuid=st_uuid,
-                        )
-                    )
-
-            # Per connector
-            for cuuid, client in (conns or {}).items():
-                entities.append(
-                    SmappeeCombinedCurrentSlider(
-                        coordinator=coord,
-                        api_client=client,
-                        sid=sid_int,
-                        station_uuid=st_uuid,
-                        connector_uuid=cuuid,
-                    )
-                )
-                entities.append(
-                    SmappeeConnectorMaxCurrentNumber(
-                        coordinator=coord,
-                        api_client=client,
-                        sid=sid_int,
-                        station_uuid=st_uuid,
-                        connector_uuid=cuuid,
-                    )
-                )
-                entities.append(
-                    SmappeeMinSurplusPctNumber(
-                        coordinator=coord,
-                        api_client=client,
-                        sid=sid_int,
-                        station_uuid=st_uuid,
-                        connector_uuid=cuuid,
-                    )
-                )
-
-    async_add_entities(entities, False)
+            )
+    return entities
 
 
 class _BaseNumber(RestoreNumber):
@@ -655,6 +664,7 @@ class SmappeeOfflineFailsafeCurrentNumber(SmappeeStationRestEntity, _BaseNumber)
         api_client: SmappeeDeviceHandle,
         sid: int,
         station_uuid: str,
+        write_lock: asyncio.Lock | None = None,
     ) -> None:
         SmappeeStationRestEntity.__init__(
             self,
@@ -664,6 +674,7 @@ class SmappeeOfflineFailsafeCurrentNumber(SmappeeStationRestEntity, _BaseNumber)
             unique_suffix="number:offline_failsafe_current",
         )
         self.api_client = api_client
+        self._write_lock = write_lock or asyncio.Lock()
         self._post_init(UnitOfElectricCurrent.AMPERE, 0, 32, 1)
 
     def _station_state(self) -> StationState | None:
@@ -691,22 +702,26 @@ class SmappeeOfflineFailsafeCurrentNumber(SmappeeStationRestEntity, _BaseNumber)
 
     @override
     async def async_set_native_value(self, value: float) -> None:
-        data = self.coordinator.data
-        st = self._station_state()
-        if data is None or st is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="station_unavailable",
+        # Both offline settings are written together in a single PATCH.
+        async with self._write_lock:
+            data = self.coordinator.data
+            st = self._station_state()
+            if data is None or st is None:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="station_unavailable",
+                )
+            failsafe = max(0, int(round(value)))
+            # The write also carries "enabled"; read it now rather than trusting a
+            # value that may have changed in the app since the last refresh.
+            enabled, _ = await _async_offline_charging_config(self.api_client)
+            await _async_number_write(
+                self.api_client.set_offline_charging_config(enabled, failsafe),
+                self.coordinator.async_schedule_dashboard_refresh,
+                "set_offline_charging_config",
             )
-        failsafe = max(0, int(round(value)))
-        # The write also carries "enabled"; read it now rather than trusting a
-        # value that may have changed in the app since the last refresh.
-        enabled, _ = await _async_offline_charging_config(self.api_client)
-        await _async_number_write(
-            self.api_client.set_offline_charging_config(enabled, failsafe),
-            self.coordinator.async_schedule_dashboard_refresh,
-            "set_offline_charging_config",
-        )
-        update_station(
-            self.coordinator, offline_charging_enabled=enabled, offline_failsafe_current_a=failsafe
-        )
+            update_station(
+                self.coordinator,
+                offline_charging_enabled=enabled,
+                offline_failsafe_current_a=failsafe,
+            )

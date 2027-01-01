@@ -32,7 +32,7 @@ from custom_components.smappee_ev.models.runtime_data import RuntimeData
 from custom_components.smappee_ev.registry import async_remove_config_entry_registry_entries
 from custom_components.smappee_ev.runtime_devices import register_runtime_devices
 from tests.factories import make_connector_runtime, make_site_runtime, make_station_runtime
-from tests.ha_common import MockConfigEntry, device_info_fields
+from tests.ha_common import MockConfigEntry
 
 SITE = (DOMAIN, "site:100")
 
@@ -693,7 +693,7 @@ async def test_connector_entity_on_the_station_device_does_not_rename_it(hass, e
 
 def test_connector_entity_outside_home_assistant_has_regular_metadata():
     """Without a platform there is no registry to find a parent in."""
-    info = device_info_fields(_connector_entity().device_info)
+    info = _connector_entity().device_info.as_dict()
 
     assert info["identifiers"] == {_connector_id("S1", "conn-a")}
     assert "parent_device_id" not in info

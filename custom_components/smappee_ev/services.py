@@ -532,7 +532,7 @@ SET_CURRENT_SCHEMA = vol.Schema(
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the integration actions once, independent of config entries."""
-    _LOGGER.info("Registering Smappee EV services")
+    _LOGGER.debug("Registering charging actions")
     hass.services.async_register(
         DOMAIN, "start_charging", handle_start_charging, START_CHARGING_SCHEMA
     )

@@ -19,14 +19,18 @@ from .helpers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Callable, Coroutine
 
     from homeassistant.helpers.device_registry import DeviceInfo
+    from homeassistant.helpers.entity import Entity
+    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
     from .api.device_handle import SmappeeDeviceHandle
+    from .models.runtime_data import RuntimeData, SmappeeSiteRuntime
     from .models.state import ConnectorState
 
 __all__ = [
+    "register_site_entities",
     "SmappeeBaseEntity",
     "SmappeeSiteEntity",
     "SmappeeSitePowerEntity",
@@ -37,6 +41,27 @@ __all__ = [
     "SmappeeConnectorRestEntity",
     "SmappeeConnectorMqttEntity",
 ]
+
+
+def register_site_entities[T: Entity](
+    runtime: RuntimeData,
+    add: AddConfigEntryEntitiesCallback,
+    factory: Callable[[int, SmappeeSiteRuntime], list[T]],
+    initial: list[T],
+) -> None:
+    """Publish initial entities and only new IDs when a site gains hardware."""
+    for sid, site in runtime.sites.items():
+        initial.extend(factory(sid, site))
+    known = {entity.unique_id for entity in initial}
+
+    def discovered(sid: int, site: SmappeeSiteRuntime) -> None:
+        added = [entity for entity in factory(sid, site) if entity.unique_id not in known]
+        if added:
+            add(added, False)
+            known.update(entity.unique_id for entity in added)
+
+    runtime.site_listeners.append(discovered)
+    add(initial, False)
 
 
 def _text_attr(obj: object, name: str) -> str | None:

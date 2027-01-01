@@ -100,6 +100,15 @@ class SmappeeSiteCoordinator(FreshnessCoordinator[SiteData]):
         """Compile site mappings once, from Dashboard discovery or the private snapshot."""
         self.storage_measurements = StorageMeasurements.from_specs(specs)
         self.submeters = build_submeters(specs)
+        self._index_meters(specs)
+
+    def add_submeters(self, specs: list[MqttChannelSpec]) -> None:
+        """Keep existing reading objects, which are also held by their entities."""
+        for key, meter in build_submeters(specs).items():
+            self.submeters.setdefault(key, meter)
+        self._index_meters(specs)
+
+    def _index_meters(self, specs: list[MqttChannelSpec]) -> None:
         self._meter_readings: dict[str, list[MeterReading]] = {}
         for meter in self.submeters.values():
             for reading in meter.readings.values():
@@ -420,6 +429,25 @@ class SmappeeStationCoordinator(
             self._smartdevice_refresh_error = err
             raise
 
+    def extend_inventory(
+        self, clients: dict[str, SmappeeDeviceHandle], configs: HighLevelConfigMap
+    ) -> None:
+        """Attach newly discovered connectors while preserving live coordinator state."""
+        for uuid, client in clients.items():
+            client.dashboard_client = self.dashboard_client
+            self.connector_clients[uuid] = client
+            self.data.connectors[uuid] = ConnectorState(
+                connector_number=client.connector_number or 1, api_available=False
+            )
+        if clients:
+            self._force_smartdevice_refresh = True
+            self._last_dashboard_refresh = 0
+        if configs:
+            self._highlevel_configs = configs
+            self._power_index_maps_by_topic = (
+                self._build_measurement_index_maps_by_topic_from_highlevel_configs(configs)
+            )
+
     def _smartdevice_poll_interval(self) -> timedelta:
         """Use slow REST checks only with fresh charger traffic and reachable REST."""
         data = self.data
@@ -507,6 +535,10 @@ class SmappeeStationCoordinator(
                         prev, res, keep_session_state=self._mqtt_reports_charger_state(uuid)
                     )
 
+            # A hardware scan may have added connectors while this poll was in flight.
+            if current is not None and len(self.connector_clients) > len(pairs):
+                for uuid in current.connectors.keys() - {key for key, _ in pairs}:
+                    connectors_state[uuid] = current.connectors[uuid]
             data = IntegrationData(
                 station=station_state,
                 connectors=connectors_state,

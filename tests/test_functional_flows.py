@@ -448,7 +448,7 @@ async def test_failed_setup_rolls_back_platforms_and_runtime(hass, failing_step,
         patch("custom_components.smappee_ev.mqtt_setup.SmappeeMqtt", _FakeMqtt),
         patch("custom_components.smappee_ev.register_runtime_devices"),
         patch.object(hass.config_entries, "async_forward_entry_setups", forward),
-        patch.object(hass.config_entries, "async_unload_platforms", unload),
+        patch.object(hass.config_entries, "async_unload_platforms_or_raise", unload),
         patch(
             "custom_components.smappee_ev._start_runtime_background_work",
             side_effect=setup_error,
@@ -521,7 +521,7 @@ async def test_setup_entry_builds_runtime_from_dashboard_payloads(hass, serial_f
         patch("custom_components.smappee_ev.register_runtime_devices"),
         patch.object(hass.config_entries, "async_forward_entry_setups", new_callable=AsyncMock),
     ):
-        assert await async_setup_entry(hass, entry) is True
+        assert await async_setup_entry(hass, entry) is None
 
     runtime = entry.runtime_data
     assert isinstance(runtime, RuntimeData)
@@ -604,7 +604,7 @@ async def test_setup_entry_merges_multi_location_before_coordinators_and_mqtt(ha
         patch("custom_components.smappee_ev.register_runtime_devices"),
         patch.object(hass.config_entries, "async_forward_entry_setups", new_callable=AsyncMock),
     ):
-        assert await async_setup_entry(hass, entry) is True
+        assert await async_setup_entry(hass, entry) is None
 
     runtime = entry.runtime_data
     site = runtime.sites[278001]
@@ -656,10 +656,8 @@ async def test_setup_entry_merges_multi_location_before_coordinators_and_mqtt(ha
     assert len(station_a_coord.mqtt_properties) == 2
     assert len(station_b_coord.mqtt_properties) == 1
 
-    with patch.object(
-        hass.config_entries, "async_unload_platforms", new_callable=AsyncMock, return_value=True
-    ):
-        assert await async_unload_entry(hass, entry) is True
+    with patch.object(hass.config_entries, "async_unload_platforms_or_raise", return_value=None):
+        assert await async_unload_entry(hass, entry) is None
 
     assert site.site_coordinator.shutdown_called is True
     assert station_a_coord.delayed_refreshes_cancelled is True
@@ -820,7 +818,7 @@ async def test_service_call_survives_unload_reload_without_reregistering_service
     """Domain services should keep resolving the current runtime after entry reload."""
     hass = MagicMock()
     hass.services = _ServiceRegistry(hass)
-    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    hass.config_entries.async_unload_platforms_or_raise = AsyncMock()
     hass.async_create_task = asyncio.ensure_future
 
     first_connector = make_connector_client(
@@ -849,7 +847,7 @@ async def test_service_call_survives_unload_reload_without_reregistering_service
         current=17.0, min_current=6, max_current=32
     )
 
-    assert await async_unload_entry(hass, entry) is True
+    assert await async_unload_entry(hass, entry) is None
     assert hass.services.has_service(DOMAIN, "set_current")
 
     reloaded_connector = make_connector_client(
@@ -875,4 +873,4 @@ async def test_service_call_survives_unload_reload_without_reregistering_service
         current=18.0, min_current=6, max_current=32
     )
     first_connector.set_current.assert_awaited_once()
-    hass.config_entries.async_unload_platforms.assert_awaited_once()
+    hass.config_entries.async_unload_platforms_or_raise.assert_awaited_once()

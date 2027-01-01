@@ -25,7 +25,7 @@ def mock_config_entry():
     entry.domain = DOMAIN
 
     # Create runtime data with sites and stations
-    runtime = MagicMock(spec=RuntimeData)
+    runtime = RuntimeData(api=MagicMock(), sites={}, mqtt={})
     client = MagicMock()
     client.get_connector_details.return_value = {"name": "Connector 1"}
     runtime.sites = {

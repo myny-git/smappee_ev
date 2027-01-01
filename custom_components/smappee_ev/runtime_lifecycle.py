@@ -19,9 +19,13 @@ _LOGGER = logging.getLogger(__name__)
 def _begin_runtime_shutdown(rd: RuntimeData) -> None:
     """Synchronously mark runtime resources as stopping."""
     rd.stopping = True
+    rd.site_listeners.clear()
+    rd.setup_outputs = None
     rd.recovery.next_attempt = None
     if rd.recovery.status in ("waiting", "probing"):
         rd.recovery.status = "stopped"
+    if rd.discovery_task is not None:
+        rd.discovery_task.cancel()
     for remove in rd.cleanup_callbacks:
         remove()
     rd.cleanup_callbacks.clear()

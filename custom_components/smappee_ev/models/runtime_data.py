@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -84,6 +85,7 @@ class SmappeeStationRuntime:
     highlevel_configs: HighLevelConfigMap = field(default_factory=dict)
     led_devices: dict[str, SmappeeLedRuntime] = field(default_factory=dict)
     connectors: dict[str, SmappeeConnectorRuntime] = field(default_factory=dict)
+    offline_charging_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 @dataclass
@@ -119,10 +121,15 @@ class RuntimeData:
     dashboard: object | None = None
     background_tasks: set[asyncio.Task] = field(default_factory=set)
     mqtt_diagnostics: dict[int, list[MqttRoutingDiagnostics]] = field(default_factory=dict)
+    discovery_task: asyncio.Task[None] | None = None
+    # Sites whose last hardware addition failed halfway; the next scan repeats it.
+    discovery_pending: set[int] = field(default_factory=set)
     shutdown_task: asyncio.Task[None] | None = None
     mode: RuntimeMode = RuntimeMode.NORMAL
     stopping: bool = False
     cleanup_callbacks: list[CALLBACK_TYPE] = field(default_factory=list)
+    site_listeners: list[Callable[[int, SmappeeSiteRuntime], None]] = field(default_factory=list)
+    setup_outputs: Callable[[int, SmappeeSiteRuntime], Awaitable[None]] | None = None
     recovery: DashboardRecoveryDiagnostics = field(default_factory=DashboardRecoveryDiagnostics)
     status_coordinator: SmappeeStatusCoordinator | None = None
 

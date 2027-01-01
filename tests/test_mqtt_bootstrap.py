@@ -535,13 +535,13 @@ async def test_setup_outage_uses_saved_snapshot(hass, entry, online, error, hass
         patch("custom_components.smappee_ev.start_mqtt_clients") as start,
         patch("custom_components.smappee_ev.start_recovery") as recover,
         patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
-        patch.object(hass.config_entries, "async_unload_platforms", return_value=True),
+        patch.object(hass.config_entries, "async_unload_platforms_or_raise", return_value=None),
     ):
-        assert await async_setup_entry(hass, entry)
+        assert await async_setup_entry(hass, entry) is None
         assert entry.runtime_data.mode is RuntimeMode.MQTT_ONLY
         start.assert_called_once()
         recover.assert_called_once()
-        assert await async_unload_entry(hass, entry)
+        assert await async_unload_entry(hass, entry) is None
         assert entry.runtime_data.stopping
 
 
@@ -572,7 +572,7 @@ async def test_normal_setup_saves_bootstrap(hass, entry, online, hass_storage):
         patch("custom_components.smappee_ev._start_runtime_background_work"),
         patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
     ):
-        assert await async_setup_entry(hass, entry)
+        assert await async_setup_entry(hass, entry) is None
     assert entry.runtime_data.mode is RuntimeMode.NORMAL
     assert await async_load_snapshot(hass, entry) is not None
 
@@ -979,18 +979,18 @@ async def test_first_cache_survives_rest_state_failure_and_next_outage(
         patch("custom_components.smappee_ev._start_runtime_background_work"),
         patch("custom_components.smappee_ev.start_recovery"),
         patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
-        patch.object(hass.config_entries, "async_unload_platforms", return_value=True),
+        patch.object(hass.config_entries, "async_unload_platforms_or_raise", return_value=None),
     ):
-        assert await async_setup_entry(hass, entry)
+        assert await async_setup_entry(hass, entry) is None
         assert await async_load_snapshot(hass, entry) is not None
-        assert await async_unload_entry(hass, entry)
-        assert await async_setup_entry(hass, entry)
+        assert await async_unload_entry(hass, entry) is None
+        assert await async_setup_entry(hass, entry) is None
         assert entry.runtime_data.mode is RuntimeMode.MQTT_ONLY
         mqtt = entry.runtime_data.mqtt[1]
         mqtt._on_conn(True)
         mqtt._on_properties(TOPIC, {"activePowerData": [100, 200, 300]})
         assert entry.runtime_data.sites[1].site_coordinator.data.site.grid_power_total == 100
-        assert await async_unload_entry(hass, entry)
+        assert await async_unload_entry(hass, entry) is None
 
 
 @pytest.mark.parametrize("bad_config", [None, {}, SmappeeProtocolError("invalid response")])
