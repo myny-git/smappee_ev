@@ -707,7 +707,7 @@ class TestDomainSetup:
         ):
             result = await async_setup_entry(hass, mock_config_entry)
 
-            assert result is True
+            assert result is None
 
             mock_setup.assert_awaited_once()
             assert mock_setup.await_args.args[0] is mock_config_entry
@@ -786,7 +786,7 @@ class TestDomainSetup:
                 {CONF_DASHBOARD_REFRESH_TOKEN: "new_dashboard_refresh"}
             )
 
-        assert result is True
+        assert result is None
         update_entry.assert_called_once()
         args = update_entry.call_args.args
         _, kwargs = update_entry.call_args
@@ -932,14 +932,14 @@ class TestDomainSetup:
 
         with (
             patch.object(
-                hass.config_entries, "async_unload_platforms", return_value=True
+                hass.config_entries, "async_unload_platforms_or_raise", return_value=None
             ) as mock_unload,
         ):
             # Call unload
             result = await async_unload_entry(hass, mock_config_entry)
 
             # Verify unload was successful
-            assert result is True
+            assert result is None
 
             # Verify MQTT client was stopped
             mqtt_client.stop.assert_called_once()
@@ -948,7 +948,7 @@ class TestDomainSetup:
             coordinator.async_shutdown.assert_called_once()
 
             # Verify platforms were unloaded
-            mock_unload.assert_called_once()
+            mock_unload.assert_awaited_once()
 
             # Leave ConfigEntry.runtime_data lifecycle to Home Assistant
             assert mock_config_entry.runtime_data is runtime
@@ -982,8 +982,10 @@ class TestDomainSetup:
         )
         hass.services.async_register(DOMAIN, "start_charging", MagicMock())
 
-        with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
-            assert await async_unload_entry(hass, mock_config_entry) is True
+        with patch.object(
+            hass.config_entries, "async_unload_platforms_or_raise", return_value=None
+        ):
+            assert await async_unload_entry(hass, mock_config_entry) is None
 
         mqtt_client.stop.assert_called_once()
         coordinator.async_shutdown.assert_awaited_once()

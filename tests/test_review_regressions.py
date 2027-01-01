@@ -326,11 +326,11 @@ async def test_http_outage_during_real_discovery_uses_mqtt_cache(
         patch("custom_components.smappee_ev._start_runtime_background_work"),
         patch("custom_components.smappee_ev.start_recovery"),
         patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
-        patch.object(hass.config_entries, "async_unload_platforms", return_value=True),
+        patch.object(hass.config_entries, "async_unload_platforms_or_raise", return_value=None),
     ):
-        assert await async_setup_entry(hass, entry)
+        assert await async_setup_entry(hass, entry) is None
         assert entry.runtime_data.mode.value == "mqtt_only"
-        assert await async_unload_entry(hass, entry)
+        assert await async_unload_entry(hass, entry) is None
 
 
 @pytest.mark.parametrize("scope", ["site", "station"])

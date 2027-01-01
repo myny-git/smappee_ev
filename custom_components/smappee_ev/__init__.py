@@ -35,6 +35,7 @@ from .dashboard_discovery import (
     dashboard_client_configured,
     load_dashboard_topologies,
 )
+from .discovery import start_discovery
 from .models.mqtt_diagnostics import MqttRoutingDiagnostics
 from .models.runtime_data import (
     MqttRuntimeValue,
@@ -78,7 +79,7 @@ PLATFORMS = [
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> None:
     """Migrate older config entry versions to the current format.
 
     Version history:
@@ -171,8 +172,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) 
             version,
         )
 
-    return True
-
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Smappee EV component."""
@@ -197,17 +196,17 @@ def _start_runtime_background_work(
         start_mqtt_clients(hass, mqtt)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> None:
     """Expose maintenance as a translated setup retry, never reauthentication."""
     try:
-        return await _async_setup_entry(hass, entry)
+        await _async_setup_entry(hass, entry)
     except SmappeeMaintenanceError as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="dashboard_maintenance"
         ) from err
 
 
-async def _async_setup_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> bool:
+async def _async_setup_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> None:
     """Set up a Smappee EV account entry that discovers all service locations with a charger."""
     _LOGGER.debug("Setting up Smappee EV account entry %s", entry.entry_id)
 
@@ -257,6 +256,7 @@ async def _async_setup_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
         status_task.add_done_callback(runtime.background_tasks.discard)
         if runtime.mode is RuntimeMode.NORMAL:
             await async_save_snapshot(hass, entry, runtime)
+            start_discovery(hass, entry, dashboard_client)
         else:
             start_recovery(hass, entry, runtime, _async_prepare_runtime)
     except BaseException:
@@ -265,7 +265,7 @@ async def _async_setup_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
         # platform that was never set up is harmless.
         if forward_started:
             try:
-                await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+                await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
             except Exception:
                 # The setup failure is the error to report, not its rollback.
                 _LOGGER.exception("Unloading platforms after a failed setup failed")
@@ -274,7 +274,6 @@ async def _async_setup_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
         except Exception:
             _LOGGER.exception("Stopping the runtime after a failed setup failed")
         raise
-    return True
 
 
 async def _async_prepare_runtime(
@@ -417,12 +416,14 @@ async def async_remove_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
     await bootstrap_store(hass, entry).async_remove()
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -> None:
     """Unload a config entry."""
     _LOGGER.debug("Unloading config entry: %s", entry.entry_id)
-    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+    try:
+        await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    except ConfigEntryError as err:
         # The runtime keeps running for the platforms that are still loaded.
-        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="unload_failed")
+        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="unload_failed") from err
 
     try:
         rd = entry.runtime_data
@@ -441,8 +442,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: SmappeeEvConfigEntry) -
                 "Unload requested for %s but runtime_data is invalid (may have failed early)",
                 entry.entry_id,
             )
-
-    return True
 
 
 async def async_remove_config_entry_device(

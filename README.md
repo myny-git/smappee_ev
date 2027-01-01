@@ -51,6 +51,10 @@ Your report helps add support for more Smappee hardware.
 - Turn Smappee's maximum capacity on or off with the
   [capacity protection switch](docs/HA_integration.md#capacity-protection).
   While it is off, Smappee no longer guards your peak and you must do so yourself.
+- New sites, chargers, connectors, CT submeters and Output Module switches
+  appear automatically. [How discovery works](docs/HA_integration.md#hardware-discovery).
+- Changing the offline charging current and switching offline charging at the
+  same time now preserves both settings.
 
 ## What's new in 2026.12.4
 
@@ -167,8 +171,9 @@ appear after the regular refresh.
 
 Smappee EV automatically adds a device under the site for each non-charger
 `APPLIANCE` with supported MQTT measurements. The device uses the name configured
-in Smappee. After adding or renaming a meter in Smappee, reload the integration
-to refresh the devices.
+in Smappee. New meters appear at the next successful hardware scan, normally
+within six hours. Reload the integration after renaming a meter or to check
+for additions immediately.
 
 **Power** (W) and **Energy import** (kWh) are enabled by default when available.
 On the device page you can also enable energy export, reactive power and
@@ -226,11 +231,11 @@ The inventory adds no periodic polling and skips these requests in MQTT-only mod
 
 ### LED updates and station modules
 
-At setup, the integration matches each station's LED device ID to the UUID in
-the Dashboard smart device list for its control location. An MQTT brightness
-update can then reach the correct station immediately, including a change to
-0%. If the device is unknown or matches multiple stations, the integration
-waits for the regular Dashboard refresh. No extra polling is required.
+At setup and during hardware scans, the integration matches each station's LED
+device ID to the UUID in the Dashboard smart device list for its control
+location. An MQTT brightness update can then reach the correct station
+immediately, including a change to 0%. If the device is unknown or matches
+multiple stations, the integration waits for the regular Dashboard refresh.
 
 To check a change made in the Smappee app, download diagnostics after changing
 one station at a time. Within the same site, match `data.stations[].station_alias`
@@ -257,8 +262,9 @@ The integration uses active controls with exactly one ON and one OFF
 configuration. A channel marked `NONE` can still belong to a valid control.
 Startup and diagnostics never switch outputs. If the first hardware read
 fails, discovery retries after 15 seconds and doubles the delay up to five
-minutes. A successful empty inventory stops discovery. Reload the integration
-after adding new controls in Smappee.
+minutes. Sites without supported outputs are checked again every six hours.
+After the first supported output is found, the regular one-minute inventory
+check also picks up new controls.
 
 Each command selects one Dashboard configuration. Home Assistant checks the
 reported state immediately, then waits 1, 2, 4 and 8 seconds between checks

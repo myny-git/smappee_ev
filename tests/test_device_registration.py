@@ -24,7 +24,7 @@ from tests.factories import (
     make_site_runtime,
     make_station_runtime,
 )
-from tests.ha_common import MockConfigEntry, device_info_fields
+from tests.ha_common import MockConfigEntry
 
 
 def _stale_device_runtime(entry, *, connector_uuid="conn-uuid"):
@@ -125,13 +125,11 @@ async def test_register_runtime_devices_creates_site_station_and_connector_devic
     assert connector.parent_device_id == station.id
 
     # Entity metadata and a subsequent setup must preserve links and device IDs.
-    registry.async_get_or_create(
+    registry.async_get_or_create_from_info(
         config_entry_id=entry.entry_id,
-        **device_info_fields(make_station_device_info(100, 200, "STATION-1")),
+        device_info=make_station_device_info(100, 200, "STATION-1"),
     )
-    connector_info = device_info_fields(
-        make_connector_device_info(100, 200, "STATION-1", "conn-uuid")
-    )
+    connector_info = make_connector_device_info(100, 200, "STATION-1", "conn-uuid").as_dict()
     registry.async_get_or_create_child(
         config_entry_id=entry.entry_id,
         identifiers=connector_info["identifiers"],
@@ -234,12 +232,10 @@ async def test_registration_and_entities_write_the_same_device_metadata(
             100, 200, "STATION-1", station_name=station_name, station_model="EV Wall"
         ),
     ):
-        registry.async_get_or_create(config_entry_id=entry.entry_id, **device_info_fields(info))
-    connector_info = device_info_fields(
-        make_connector_device_info(
-            100, 200, "STATION-1", "conn-uuid", "1", station_name=station_name
-        )
-    )
+        registry.async_get_or_create_from_info(config_entry_id=entry.entry_id, device_info=info)
+    connector_info = make_connector_device_info(
+        100, 200, "STATION-1", "conn-uuid", "1", station_name=station_name
+    ).as_dict()
     registry.async_get_or_create_child(
         config_entry_id=entry.entry_id,
         identifiers=connector_info["identifiers"],

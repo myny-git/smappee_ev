@@ -2,6 +2,7 @@ import asyncio
 import json
 from pathlib import Path
 import time
+import traceback
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
@@ -186,8 +187,8 @@ async def test_runtime_keeps_refresh_token_when_no_replacement_is_issued(respons
 
 
 @pytest.mark.asyncio
-async def test_set_capacity_protection_uses_one_decimal_kw_payload():
-    """Capacity protection writes use one decimal kW."""
+async def test_set_capacity_protection_preserves_kw_precision():
+    """Toggling protection must preserve the reported limit."""
     client = SmappeeDashboardClient(
         username=None,
         password=None,
@@ -205,7 +206,7 @@ async def test_set_capacity_protection_uses_one_decimal_kw_payload():
         json={
             "locationId": 200001,
             "active": True,
-            "capacityMaximumPower": 5.1,
+            "capacityMaximumPower": 5.06,
             "capacitySuggestedPower": 0,
         },
         expected=(200, 204),
@@ -900,20 +901,25 @@ async def test_dashboard_request_204_without_json_returns_true_for_non_json_call
 
 
 @pytest.mark.asyncio
-async def test_dashboard_request_client_error_raises_connection_error_with_method_and_url():
+async def test_dashboard_request_error_redacts_path_and_exception():
     expires_at = int(time.time() * 1000) + 300_000
-    session = _Session(requests=[aiohttp.ClientError("network down")])
+    session = _Session(requests=[aiohttp.ClientError("network down 1234567890")])
     client = _client(session)
     client._token = "token"  # noqa: S105 - fake token value for auth header
     client._token_expires_at_ms = expires_at
 
     with pytest.raises(SmappeeConnectionError) as err:
-        await client._request("GET", "v11/example", return_json=True)
+        await client._request(
+            "GET", "v11/chargingstations/1234567890?detail=true", return_json=True
+        )
 
     error_text = str(err.value)
     assert "Dashboard request failed" in error_text
-    assert "GET https://dashboard.smappee.net/api/v11/example" in error_text
-    assert "network down" in error_text
+    assert "ClientError" in error_text
+    assert "GET v11/chargingstations/{}" in error_text
+    assert "1234567890" not in error_text
+    assert "detail" not in error_text
+    assert "network down 1234567890" not in "".join(traceback.format_exception(err.value))
 
 
 @pytest.mark.asyncio

@@ -303,6 +303,7 @@ def make_config_entry(
 ) -> MagicMock:
     """Create a ConfigEntry-like mock with commonly used attributes."""
     entry = MagicMock(spec=ConfigEntry)
+    entry.pref_disable_polling = False
     entry.runtime_data = runtime_data
     entry.data = data if data is not None else {}
     entry.options = options if options is not None else {}

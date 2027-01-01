@@ -57,6 +57,27 @@ Recent charging sessions retain their separate schedule: every 5 minutes while
 active, every 15 minutes when all active sessions are paused, and final checks
 after 30 seconds, 2 minutes and 5 minutes when a session ends.
 
+### Hardware discovery
+
+In normal operation, Smappee EV checks the Dashboard inventory every six hours
+for new sites, charging stations, connectors, LED controls and CT submeters.
+This scan reads service locations, measurement configurations, smart devices
+and station details. It pauses when polling is disabled or the integration
+is using its saved MQTT configuration.
+
+Home Assistant keeps existing entities and their IDs. Adding hardware can
+briefly reconnect MQTT for the affected site. An incomplete inventory never
+removes devices. Reload the integration for an immediate scan or after
+renaming or replacing hardware.
+
+If adding hardware fails halfway, the next scan tries again. While loaded
+hardware is missing or changed in the Dashboard inventory, nothing new is added
+at that site and the log says so. Reload the integration if this persists.
+
+Sites without supported Output Module controls are checked every six hours.
+Once a control is present, the regular one-minute inventory check picks up
+additional controls.
+
 ## Services
 
 These services can be called from automations, scripts or Developer Tools -> Actions.
@@ -302,7 +323,7 @@ When removing the integration manually, also remove `custom_components/smappee_e
 
 - Internet access is required. Live data comes from `mqtt.smappee.net`; discovery and control use Smappee Dashboard API endpoints.
 - Supported behavior depends on the Dashboard API data exposed for the charger model and firmware. Some configuration entities may stay unavailable when Smappee does not expose the matching endpoint or device id.
-- Dynamic addition or removal of chargers/connectors during a Home Assistant session is still a phase-2 review item. Restart or reload the integration after changing the physical Smappee topology.
+- Hardware discovery only adds devices. If a device has been permanently removed, reload the integration and remove the unused device in Home Assistant.
 - The integration validates reauth/reconfigure credentials against the existing Smappee account. Credentials for another account are rejected.
 - Session energy is based on Smappee cloud session data and may update later than live MQTT power/current values.
 - The old Modbus-oriented path is not used for active control by this integration.

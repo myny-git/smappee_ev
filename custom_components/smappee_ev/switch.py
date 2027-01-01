@@ -21,9 +21,14 @@ from .api.device_handle import SmappeeDeviceHandle
 from .api.errors import SmappeeError
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import SmappeeCoordinator
-from .entity import SmappeeConnectorEntity, SmappeeSiteEntity, SmappeeStationRestEntity
+from .entity import (
+    SmappeeConnectorEntity,
+    SmappeeSiteEntity,
+    SmappeeStationRestEntity,
+    register_site_entities,
+)
 from .helpers import anonymize_uuid, site_device_identifier
-from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry
+from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry, SmappeeSiteRuntime
 from .models.state import IntegrationData, StationState
 from .output_module import OutputCoordinator, OutputKey
 from .registry import site_setting_unique_id
@@ -61,79 +66,104 @@ async def async_setup_entry(
     """Set up Smappee EV switches (multi-station)."""
     runtime = config_entry.runtime_data
 
-    def output_switches(outputs: OutputCoordinator) -> list[OutputSwitch]:
-        parent = dr.async_get(hass).async_get_device_by_identifier(
-            site_device_identifier(outputs.sid), config_entry.entry_id
-        )
-        return [OutputSwitch(outputs, key, parent.id if parent else None) for key in outputs.data]
-
-    def discovered(outputs: OutputCoordinator) -> None:
-        async_add_entities(output_switches(outputs), False)
-
     entities: list[SwitchEntity] = []
-    for sid, site in (runtime.sites or {}).items():
-        sid_int = int(sid)
-        dashboard = runtime.dashboard or runtime.api
-        if (
-            runtime.mode == RuntimeMode.NORMAL
-            and isinstance(dashboard, SmappeeDashboardClient)
-            and not dashboard.monitoring_only
-        ):
-            outputs = OutputCoordinator(hass, config_entry, sid_int, dashboard)
+    dashboard = runtime.dashboard or runtime.api
+    if (
+        runtime.mode == RuntimeMode.NORMAL
+        and isinstance(dashboard, SmappeeDashboardClient)
+        and not dashboard.monitoring_only
+    ):
+
+        async def setup_outputs(
+            sid: int, site: SmappeeSiteRuntime, initial: list[SwitchEntity] | None = None
+        ) -> None:
+            outputs = OutputCoordinator(hass, config_entry, sid, dashboard)
             site.output_coordinator = outputs
+            parent = dr.async_get(hass).async_get_device_by_identifier(
+                site_device_identifier(sid), config_entry.entry_id
+            )
+            known: set[OutputKey] = set()
+
+            def new_outputs() -> list[OutputSwitch]:
+                keys = [key for key in outputs.data if key not in known]
+                known.update(keys)
+                return [OutputSwitch(outputs, key, parent.id if parent else None) for key in keys]
+
+            @callback
+            def discovered() -> None:
+                if outputs.enabled and outputs.last_update_success and (added := new_outputs()):
+                    async_add_entities(added, False)
+
             await outputs.async_refresh()
-            if not outputs.last_update_success:
-                outputs.retry_discovery(discovered)
-            elif outputs.data:
-                entities.extend(output_switches(outputs))
-        dashboard_coord = dashboard_coord_for_site(site)
-        if dashboard_coord is not None:
+            if not outputs.enabled:
+                return
+            if outputs.last_update_success:
+                if initial is not None:
+                    initial.extend(new_outputs())
+                else:
+                    discovered()
+            else:
+                outputs.retry_discovery()
+            runtime.cleanup_callbacks.append(outputs.async_add_listener(discovered))
+
+        for sid, site in runtime.sites.items():
+            await setup_outputs(int(sid), site, entities)
+        runtime.setup_outputs = setup_outputs
+
+    register_site_entities(runtime, async_add_entities, _site_entities, entities)
+
+
+def _site_entities(sid: int, site: SmappeeSiteRuntime) -> list[SwitchEntity]:
+    entities: list[SwitchEntity] = []
+    sid_int = int(sid)
+    dashboard_coord = dashboard_coord_for_site(site)
+    if dashboard_coord is not None:
+        entities.append(
+            SmappeeCapacityProtectionSwitch(
+                coordinator=dashboard_coord,
+                sid=sid_int,
+                write_lock=site.capacity_protection_lock,
+            )
+        )
+    for st_uuid, bucket in site.stations.items():
+        coord: SmappeeCoordinator | None = bucket.station_coordinator
+        st_client: SmappeeDeviceHandle | None = bucket.station_client
+        conns: dict[str, SmappeeDeviceHandle] = {
+            key: conn.connector_client for key, conn in bucket.connectors.items()
+        }
+
+        if coord is not None and st_client is not None and conns:
+            # Station-level switch
             entities.append(
-                SmappeeCapacityProtectionSwitch(
-                    coordinator=dashboard_coord,
+                SmappeeAvailabilitySwitch(
+                    coordinator=coord,
+                    api_client=st_client,
                     sid=sid_int,
-                    write_lock=site.capacity_protection_lock,
+                    station_uuid=st_uuid,
                 )
             )
-        for st_uuid, bucket in site.stations.items():
-            coord: SmappeeCoordinator | None = bucket.station_coordinator
-            st_client: SmappeeDeviceHandle | None = bucket.station_client
-            conns: dict[str, SmappeeDeviceHandle] = {
-                key: conn.connector_client for key, conn in bucket.connectors.items()
-            }
+            entities.append(
+                SmappeeOfflineChargingSwitch(
+                    coordinator=coord,
+                    api_client=st_client,
+                    sid=sid_int,
+                    station_uuid=st_uuid,
+                    write_lock=bucket.offline_charging_lock,
+                )
+            )
 
-            if coord is not None and st_client is not None and conns:
-                # Station-level switch
+            # Connector-level switches
+            for cuuid, client in (conns or {}).items():
                 entities.append(
-                    SmappeeAvailabilitySwitch(
+                    SmappeeChargingSwitch(
                         coordinator=coord,
-                        api_client=st_client,
+                        api_client=client,
                         sid=sid_int,
                         station_uuid=st_uuid,
+                        connector_uuid=cuuid,
                     )
                 )
-                entities.append(
-                    SmappeeOfflineChargingSwitch(
-                        coordinator=coord,
-                        api_client=st_client,
-                        sid=sid_int,
-                        station_uuid=st_uuid,
-                    )
-                )
-
-                # Connector-level switches
-                for cuuid, client in (conns or {}).items():
-                    entities.append(
-                        SmappeeChargingSwitch(
-                            coordinator=coord,
-                            api_client=client,
-                            sid=sid_int,
-                            station_uuid=st_uuid,
-                            connector_uuid=cuuid,
-                        )
-                    )
-
-    async_add_entities(entities, False)
+    return entities
 
 
 class OutputSwitch(CoordinatorEntity[OutputCoordinator], SwitchEntity):
@@ -428,6 +458,7 @@ class SmappeeOfflineChargingSwitch(SmappeeStationRestEntity, SwitchEntity):
         api_client: SmappeeDeviceHandle,
         sid: int,
         station_uuid: str,
+        write_lock: asyncio.Lock | None = None,
     ) -> None:
         SmappeeStationRestEntity.__init__(
             self,
@@ -437,6 +468,7 @@ class SmappeeOfflineChargingSwitch(SmappeeStationRestEntity, SwitchEntity):
             unique_suffix="switch:offline_charging",
         )
         self.api_client = api_client
+        self._write_lock = write_lock or asyncio.Lock()
 
     def _station_state(self) -> StationState | None:
         data: IntegrationData | None = self.coordinator.data
@@ -457,50 +489,52 @@ class SmappeeOfflineChargingSwitch(SmappeeStationRestEntity, SwitchEntity):
         await self._set_offline_charging(False)
 
     async def _set_offline_charging(self, enabled: bool) -> None:
-        data: IntegrationData | None = self.coordinator.data
-        st = self._station_state()
-        if data is None or st is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="station_unavailable",
-            )
+        # Both offline settings are written together in a single PATCH.
+        async with self._write_lock:
+            data: IntegrationData | None = self.coordinator.data
+            st = self._station_state()
+            if data is None or st is None:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="station_unavailable",
+                )
 
-        try:
-            # The write always carries failSafe. Read it now: a guess, or a value
-            # changed in the app since the last refresh, would overwrite it.
-            _, failsafe = await self.api_client.get_offline_charging_config()
-            await async_write(
-                self.api_client.set_offline_charging_config(enabled, failsafe),
-                self.coordinator.async_schedule_dashboard_refresh,
-            )
-        except ConfigEntryAuthFailed:
-            raise
-        except (
-            SmappeeError,
-            ClientError,
-            TimeoutError,
-            HomeAssistantError,
-            UpdateFailed,
-            RuntimeError,
-            ValueError,
-        ) as err:
-            _LOGGER.warning("Set offline charging failed (sid=%s): %s", self._sid, err)
-            if isinstance(err, HomeAssistantError):
+            try:
+                # The write always carries failSafe. Read it now: a guess, or a value
+                # changed in the app since the last refresh, would overwrite it.
+                _, failsafe = await self.api_client.get_offline_charging_config()
+                await async_write(
+                    self.api_client.set_offline_charging_config(enabled, failsafe),
+                    self.coordinator.async_schedule_dashboard_refresh,
+                )
+            except ConfigEntryAuthFailed:
                 raise
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="station_service_failed",
-                translation_placeholders={
-                    "method_name": "set_offline_charging_config",
-                    "error": str(err),
-                },
-            ) from err
+            except (
+                SmappeeError,
+                ClientError,
+                TimeoutError,
+                HomeAssistantError,
+                UpdateFailed,
+                RuntimeError,
+                ValueError,
+            ) as err:
+                _LOGGER.warning("Set offline charging failed (sid=%s): %s", self._sid, err)
+                if isinstance(err, HomeAssistantError):
+                    raise
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="station_service_failed",
+                    translation_placeholders={
+                        "method_name": "set_offline_charging_config",
+                        "error": str(err),
+                    },
+                ) from err
 
-        update_station(
-            self.coordinator,
-            offline_charging_enabled=enabled,
-            offline_failsafe_current_a=failsafe,
-        )
+            update_station(
+                self.coordinator,
+                offline_charging_enabled=enabled,
+                offline_failsafe_current_a=failsafe,
+            )
 
 
 class SmappeeCapacityProtectionSwitch(SmappeeSiteEntity[SmappeeCoordinator], SwitchEntity):
@@ -581,5 +615,5 @@ class SmappeeCapacityProtectionSwitch(SmappeeSiteEntity[SmappeeCoordinator], Swi
             update_station(
                 self.coordinator,
                 capacity_protection_active=active,
-                capacity_maximum_power_kw=round(float(limit), 1),
+                capacity_maximum_power_kw=limit,
             )

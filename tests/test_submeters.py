@@ -18,7 +18,6 @@ from custom_components.smappee_ev.coordinators.submeters import build_submeters
 from custom_components.smappee_ev.diagnostics import _mqtt_info
 from custom_components.smappee_ev.mqtt_setup import _build_mqtt_routes
 from custom_components.smappee_ev.mqtt_specs import split_highlevel_configs_by_scope
-from tests.ha_common import device_info_fields
 from tests.test_storage import TOPIC, channel, coordinator, entities
 
 
@@ -83,7 +82,7 @@ async def test_three_phase_heat_pump(hass):
     assert all(not e.available for e in devices.values())
     assert len({e.unique_id for e in devices.values()}) == 13
     for e in devices.values():
-        info = device_info_fields(e.device_info)
+        info = e.device_info.as_dict()
         assert info["name"] == "Heat pump"
         assert info["identifiers"] == {("smappee_ev", "submeter:1:1:87")}
     result = coord.apply_mqtt_properties(TOPIC, sample())

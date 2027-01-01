@@ -9,7 +9,7 @@ where the bug report, testing notes or design discussion can be found.
 
 ## [Unreleased]
 
-## [2027.1.0] - 2027-01-02
+## [2027.1.0] - 2027-01-01
 
 This release adds a switch for Smappee's maximum capacity and requires
 Home Assistant 2026.12.
@@ -25,10 +25,26 @@ Home Assistant 2026.12.
   like the Smappee app does. The maximum capacity itself stays unchanged. While
   the switch is off, Smappee no longer guards the capacity and you must do so
   yourself. ([#246](https://github.com/myny-git/smappee_ev/issues/246))
+- Toggling the switch preserves the exact limit returned by Smappee, including
+  values with more than one decimal place.
 
-### Diagnostics
+### Hardware discovery
 
-- Include the capacity protection state and the maximum capacity per station.
+- Detect new sites, chargers, connectors, LED controls and CT submeters every
+  six hours. Only the affected site reconnects to MQTT. Existing devices stay
+  in place when the Dashboard returns an incomplete inventory.
+- Discover new Output Module switches on the next inventory read, even if the
+  site had no supported controls at startup.
+
+### Other changes
+
+- Preserve both offline charging settings when the switch and current are
+  changed at the same time.
+- Hide serial numbers and device IDs in Dashboard action errors.
+- Include the capacity protection state and the maximum capacity per station
+  in diagnostics.
+- Update Home Assistant integration categories and connectivity metadata,
+  and use the new config entry setup, migration and unload conventions.
 
 ## [2026.12.4] - 2026-12-23
 

@@ -6,5 +6,5 @@
 # each release pins the matching homeassistant version, so Dependabot bumps both
 # together.
 
-pytest-homeassistant==2026.12.3
+pytest-homeassistant==2026.12.4
 -r requirements-test-tools.txt

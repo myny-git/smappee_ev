@@ -15,8 +15,8 @@ from .api.device_handle import SmappeeDeviceHandle
 from .api.errors import SmappeeError
 from .const import DOMAIN
 from .coordinator import SmappeeCoordinator
-from .entity import SmappeeStationRestEntity
-from .models.runtime_data import SmappeeEvConfigEntry
+from .entity import SmappeeStationRestEntity, register_site_entities
+from .models.runtime_data import SmappeeEvConfigEntry, SmappeeSiteRuntime
 from .models.state import IntegrationData, StationState
 from .state_updates import update_station
 
@@ -33,23 +33,26 @@ async def async_setup_entry(
     runtime = config_entry.runtime_data
 
     entities: list[LockEntity] = []
-    for sid, site in (runtime.sites or {}).items():
-        sid_int = int(sid)
-        for st_uuid, bucket in site.stations.items():
-            coord: SmappeeCoordinator | None = bucket.station_coordinator
-            st_client: SmappeeDeviceHandle | None = bucket.station_client
+    register_site_entities(runtime, async_add_entities, _site_entities, entities)
 
-            if coord is not None and st_client is not None:
-                entities.append(
-                    SmappeeCableLock(
-                        coordinator=coord,
-                        api_client=st_client,
-                        sid=sid_int,
-                        station_uuid=st_uuid,
-                    )
+
+def _site_entities(sid: int, site: SmappeeSiteRuntime) -> list[LockEntity]:
+    entities: list[LockEntity] = []
+    sid_int = int(sid)
+    for st_uuid, bucket in site.stations.items():
+        coord: SmappeeCoordinator | None = bucket.station_coordinator
+        st_client: SmappeeDeviceHandle | None = bucket.station_client
+
+        if coord is not None and st_client is not None:
+            entities.append(
+                SmappeeCableLock(
+                    coordinator=coord,
+                    api_client=st_client,
+                    sid=sid_int,
+                    station_uuid=st_uuid,
                 )
-
-    async_add_entities(entities, False)
+            )
+    return entities
 
 
 class SmappeeCableLock(SmappeeStationRestEntity, LockEntity):

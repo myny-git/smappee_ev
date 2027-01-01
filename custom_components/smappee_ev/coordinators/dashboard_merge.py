@@ -678,9 +678,7 @@ class DashboardMixin(CoordinatorMixin):
         value = payload.get("capacityMaximumPower")
         if value is not None:
             with suppress(TypeError, ValueError):
-                changed |= self._set_if_changed(
-                    station, "capacity_maximum_power_kw", round(float(value), 1)
-                )
+                changed |= self._set_if_changed(station, "capacity_maximum_power_kw", float(value))
         return cast(bool, changed)
 
     def _merge_dashboard_overload(self, station: StationState, payload: DashboardObject) -> bool:

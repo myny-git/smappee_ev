@@ -2,12 +2,15 @@
   "domain": "smappee_ev",
   "name": "Smappee EV",
   "categories": [
-    "energy.ev_charging"
+    "energy.ev_charging",
+    "energy.meters_monitoring",
+    "plugs_switches"
   ],
   "codeowners": [
     "@myny-git"
   ],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "documentation": "https://github.com/myny-git/smappee_ev",
   "integration_type": "hub",
   "iot_class": "cloud_push",

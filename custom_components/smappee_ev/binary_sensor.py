@@ -11,9 +11,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .api.device_handle import SmappeeDeviceHandle
 from .coordinator import SmappeeCoordinator, SmappeeSiteCoordinator
 from .coordinators.status import STATUS_SUBSYSTEMS, SmappeeStatusCoordinator
-from .entity import SmappeeConnectorEntity, SmappeeSiteEntity
+from .entity import SmappeeConnectorEntity, SmappeeSiteEntity, register_site_entities
 from .helpers import station_serial
-from .models.runtime_data import SmappeeEvConfigEntry
+from .models.runtime_data import SmappeeEvConfigEntry, SmappeeSiteRuntime
 
 PARALLEL_UPDATES = 0
 
@@ -56,32 +56,35 @@ async def async_setup_entry(
 
         config_entry.async_on_unload(status_coordinator.async_add_listener(add_new_subsystems))
 
-    for sid, site in (runtime.sites or {}).items():
-        sid_int = int(sid)
-        coord: SmappeeSiteCoordinator | SmappeeCoordinator | None = site.site_coordinator
-        if coord is None:
-            first_bucket = next(iter(site.stations.values()), None)
-            coord = first_bucket.station_coordinator if first_bucket else None
-        if coord is not None:
-            entities.append(SmappeeMqttConnectivity(coord, sid_int))
-        for station_uuid, bucket in site.stations.items():
-            station = bucket.station_coordinator
-            if station is None:
-                continue
-            for uuid, connector in bucket.connectors.items():
-                entities.extend(
-                    SmappeeSchedulesEnabled(
-                        station,
-                        connector.connector_client,
-                        sid_int,
-                        station_uuid,
-                        uuid,
-                        smart=smart,
-                    )
-                    for smart in (False, True)
-                )
+    register_site_entities(runtime, async_add_entities, _site_entities, entities)
 
-    async_add_entities(entities, False)
+
+def _site_entities(sid: int, site: SmappeeSiteRuntime) -> list[BinarySensorEntity]:
+    entities: list[BinarySensorEntity] = []
+    sid_int = int(sid)
+    coord: SmappeeSiteCoordinator | SmappeeCoordinator | None = site.site_coordinator
+    if coord is None:
+        first_bucket = next(iter(site.stations.values()), None)
+        coord = first_bucket.station_coordinator if first_bucket else None
+    if coord is not None:
+        entities.append(SmappeeMqttConnectivity(coord, sid_int))
+    for station_uuid, bucket in site.stations.items():
+        station = bucket.station_coordinator
+        if station is None:
+            continue
+        for uuid, connector in bucket.connectors.items():
+            entities.extend(
+                SmappeeSchedulesEnabled(
+                    station,
+                    connector.connector_client,
+                    sid_int,
+                    station_uuid,
+                    uuid,
+                    smart=smart,
+                )
+                for smart in (False, True)
+            )
+    return entities
 
 
 _SUBSYSTEM_LABELS: dict[str, str] = {

@@ -10,6 +10,21 @@ import yaml
 from script.build_release import build_release
 
 
+def test_marketplace_and_hacs_metadata():
+    root = Path(__file__).parents[1]
+    manifest = json.loads(
+        (root / "custom_components/smappee_ev/manifest.json").read_text(encoding="utf-8")
+    )
+    hacs = json.loads((root / "hacs.json").read_text(encoding="utf-8"))
+    assert hacs["name"] == manifest["name"] == "Smappee EV"
+    assert manifest["connectivity"] == ["cloud"]
+    assert manifest["categories"] == [
+        "energy.ev_charging",
+        "energy.meters_monitoring",
+        "plugs_switches",
+    ]
+
+
 @pytest.mark.parametrize("tag", ["v2026.11.0", "2026.11.0"])
 def test_release_contains_only_integration_files_and_preserves_manifest(tmp_path, tag):
     source = tmp_path / "custom_components" / "smappee_ev"

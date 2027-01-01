@@ -49,6 +49,7 @@ CONF_DASHBOARD_REFRESH_TOKEN: str = "dashboard_refresh_token"  # noqa: S105
 # Base URLs.
 DASHAPI_URL = "https://dashboard.smappee.net/api/v10"
 DASHBOARD_API_URL = "https://dashboard.smappee.net/api"
+DISCOVERY_INTERVAL: Final = timedelta(hours=6)
 DASHBOARD_REFRESH_INTERVAL: Final = timedelta(minutes=30)
 DASHBOARD_REFRESH_AFTER_WRITE_DELAY: Final = 2 * 60
 LED_BRIGHTNESS_PROPERTY: Final = "etc.smart.device.type.car.charger.led.config.brightness"

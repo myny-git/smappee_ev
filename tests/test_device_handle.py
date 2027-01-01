@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -271,7 +272,7 @@ async def test_dashboard_action_error_paths_and_missing_methods():
         await client.set_charging_mode("SMART")
 
     dashboard.async_set_charging_mode = AsyncMock(side_effect=ClientError("offline"))
-    with pytest.raises(RuntimeError, match="failed for device"):
+    with pytest.raises(RuntimeError, match="Dashboard device action .* failed"):
         await client.set_charging_mode("SMART")
 
     dashboard.async_set_charger_availability = AsyncMock(return_value=False)
@@ -537,7 +538,8 @@ async def test_set_percentage_limit_bounds_and_degenerate_range():
 
 
 @pytest.mark.asyncio
-async def test_pause_stop_brightness_and_surplus_use_dashboard():
+async def test_pause_stop_brightness_and_surplus_use_dashboard(caplog):
+    caplog.set_level(logging.DEBUG, logger=SmappeeDeviceHandle.__module__)
     dashboard = RecordingDashboard()
     client = make_client(dashboard=dashboard)
 
@@ -547,6 +549,12 @@ async def test_pause_stop_brightness_and_surplus_use_dashboard():
     await client.set_min_surpluspct(17)
     await client.set_connector_max_current(16)
 
+    writes = [
+        r
+        for r in caplog.records
+        if r.name == SmappeeDeviceHandle.__module__ and "set successfully" in r.message
+    ]
+    assert [r.levelno for r in writes] == [logging.DEBUG] * 3
     assert dashboard.calls == [
         ("async_pause_charging", (100, "DASHBOARD_DEVICE")),
         ("async_stop_charging", (100, "DASHBOARD_DEVICE")),

@@ -11,8 +11,8 @@ from .api.device_handle import SmappeeDeviceHandle
 from .api.errors import SmappeeError
 from .const import CHARGING_MODES, DOMAIN
 from .coordinator import SmappeeCoordinator
-from .entity import SmappeeConnectorEntity
-from .models.runtime_data import SmappeeEvConfigEntry
+from .entity import SmappeeConnectorEntity, register_site_entities
+from .models.runtime_data import SmappeeEvConfigEntry, SmappeeSiteRuntime
 from .models.state import ConnectorState, IntegrationData
 from .state_updates import async_write, update_connector
 
@@ -36,26 +36,29 @@ async def async_setup_entry(
     runtime = config_entry.runtime_data
 
     entities: list[SelectEntity] = []
-    for sid, site in (runtime.sites or {}).items():
-        sid_int = int(sid)
-        for st_uuid, bucket in site.stations.items():
-            coord = bucket.station_coordinator
-            if coord is None:
-                continue
-            conns = {key: conn.connector_client for key, conn in bucket.connectors.items()}
+    register_site_entities(runtime, async_add_entities, _site_entities, entities)
 
-            for cuuid, client in (conns or {}).items():
-                entities.append(
-                    SmappeeModeSelect(
-                        coordinator=coord,
-                        api_client=client,
-                        sid=sid_int,
-                        station_uuid=st_uuid,
-                        connector_uuid=cuuid,
-                    )
+
+def _site_entities(sid: int, site: SmappeeSiteRuntime) -> list[SelectEntity]:
+    entities: list[SelectEntity] = []
+    sid_int = int(sid)
+    for st_uuid, bucket in site.stations.items():
+        coord = bucket.station_coordinator
+        if coord is None:
+            continue
+        conns = {key: conn.connector_client for key, conn in bucket.connectors.items()}
+
+        for cuuid, client in (conns or {}).items():
+            entities.append(
+                SmappeeModeSelect(
+                    coordinator=coord,
+                    api_client=client,
+                    sid=sid_int,
+                    station_uuid=st_uuid,
+                    connector_uuid=cuuid,
                 )
-
-    async_add_entities(entities, False)
+            )
+    return entities
 
 
 class SmappeeModeSelect(SmappeeConnectorEntity, SelectEntity, RestoreEntity):

@@ -42,6 +42,7 @@ from .entity import (
     SmappeeConnectorMqttEntity,
     SmappeeSiteEntity,
     SmappeeSitePowerEntity,
+    register_site_entities,
 )
 from .helpers import (
     NO_RESET_EVIDENCE,
@@ -50,7 +51,7 @@ from .helpers import (
     next_total_increasing,
     safe_sum,
 )
-from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry
+from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry, SmappeeSiteRuntime
 from .models.state import (
     ChargingSchedule,
     ConnectorState,
@@ -78,68 +79,69 @@ async def async_setup_entry(
     if runtime.status_coordinator is not None:
         entities.append(SmappeeActiveIncidentsSensor(runtime.status_coordinator))
 
-    for sid, site in (runtime.sites or {}).items():
-        sid_int = int(sid)
-        site_coord: SmappeeSiteCoordinator | SmappeeCoordinator | None = site.site_coordinator
-        if site_coord is None:
-            first_bucket = next(iter(site.stations.values()), None)
-            site_coord = first_bucket.station_coordinator if first_bucket else None
-        if site_coord is not None:
-            entities.extend(
-                SiteMeasurementSensor(site_coord, sid_int, description)
-                for description in SITE_MEASUREMENTS
+    register_site_entities(runtime, async_add_entities, _site_entities, entities)
+
+
+def _site_entities(sid: int, site: SmappeeSiteRuntime) -> list[SensorEntity]:
+    entities: list[SensorEntity] = []
+    sid_int = int(sid)
+    site_coord: SmappeeSiteCoordinator | SmappeeCoordinator | None = site.site_coordinator
+    if site_coord is None:
+        first_bucket = next(iter(site.stations.values()), None)
+        site_coord = first_bucket.station_coordinator if first_bucket else None
+    if site_coord is not None:
+        entities.extend(
+            SiteMeasurementSensor(site_coord, sid_int, description)
+            for description in SITE_MEASUREMENTS
+        )
+        entities.append(StationGridEnergyImport(site_coord, None, sid_int, f"site-{sid}"))
+        entities.append(StationGridEnergyExport(site_coord, None, sid_int, f"site-{sid}"))
+        entities.append(StationPvEnergyImport(site_coord, None, sid_int, f"site-{sid}"))
+        entities.append(StationGridCurrents(site_coord, None, sid_int, f"site-{sid}"))
+        entities.append(StationPvCurrents(site_coord, None, sid_int, f"site-{sid}"))
+
+    if isinstance(site_coord, SmappeeSiteCoordinator):
+        for meter in site_coord.submeters.values():
+            for reading in meter.readings.values():
+                cls = SubmeterEnergy if reading.metric.startswith("energy_") else SubmeterSensor
+                entities.append(cls(site_coord, sid_int, meter, reading))
+        storage_metrics = site_coord.storage_measurements.metrics
+        if "power" in storage_metrics:
+            entities.append(SiteBatteryPower(site_coord, sid_int))
+        if "charged_energy" in storage_metrics:
+            entities.append(SiteBatteryEnergy(site_coord, sid_int, charging=True))
+        if "discharged_energy" in storage_metrics:
+            entities.append(SiteBatteryEnergy(site_coord, sid_int, charging=False))
+
+    for st_uuid, bucket in site.stations.items():
+        coord: SmappeeCoordinator | None = bucket.station_coordinator
+        if coord is None:
+            continue
+        conns: dict[str, SmappeeDeviceHandle] = {
+            key: conn.connector_client for key, conn in bucket.connectors.items()
+        }
+
+        # ---- Connector sensors ----
+        for cuuid, client in (conns or {}).items():
+            entities.append(ConnectorPowerSensor(coord, client, sid_int, st_uuid, cuuid))
+            entities.append(ConnectorCurrentASensor(coord, client, sid_int, st_uuid, cuuid))
+            entities.append(SmappeeSupportGridSensor(coord, client, sid_int, st_uuid, cuuid))
+            entities.append(ConnEnergyImport(coord, client, sid_int, st_uuid, cuuid))
+            entities.append(SmappeeChargingStateSensor(coord, client, sid_int, st_uuid, cuuid))
+            entities.append(
+                SmappeeSmartChargingScheduleSensor(coord, client, sid_int, st_uuid, cuuid)
             )
-            entities.append(StationGridEnergyImport(site_coord, None, sid_int, f"site-{sid}"))
-            entities.append(StationGridEnergyExport(site_coord, None, sid_int, f"site-{sid}"))
-            entities.append(StationPvEnergyImport(site_coord, None, sid_int, f"site-{sid}"))
-            entities.append(StationGridCurrents(site_coord, None, sid_int, f"site-{sid}"))
-            entities.append(StationPvCurrents(site_coord, None, sid_int, f"site-{sid}"))
-
-        if isinstance(site_coord, SmappeeSiteCoordinator):
-            for meter in site_coord.submeters.values():
-                for reading in meter.readings.values():
-                    cls = SubmeterEnergy if reading.metric.startswith("energy_") else SubmeterSensor
-                    entities.append(cls(site_coord, sid_int, meter, reading))
-            storage_metrics = site_coord.storage_measurements.metrics
-            if "power" in storage_metrics:
-                entities.append(SiteBatteryPower(site_coord, sid_int))
-            if "charged_energy" in storage_metrics:
-                entities.append(SiteBatteryEnergy(site_coord, sid_int, charging=True))
-            if "discharged_energy" in storage_metrics:
-                entities.append(SiteBatteryEnergy(site_coord, sid_int, charging=False))
-
-        for st_uuid, bucket in site.stations.items():
-            coord: SmappeeCoordinator | None = bucket.station_coordinator
-            if coord is None:
-                continue
-            conns: dict[str, SmappeeDeviceHandle] = {
-                key: conn.connector_client for key, conn in bucket.connectors.items()
-            }
-
-            # ---- Connector sensors ----
-            for cuuid, client in (conns or {}).items():
-                entities.append(ConnectorPowerSensor(coord, client, sid_int, st_uuid, cuuid))
-                entities.append(ConnectorCurrentASensor(coord, client, sid_int, st_uuid, cuuid))
-                entities.append(SmappeeSupportGridSensor(coord, client, sid_int, st_uuid, cuuid))
-                entities.append(ConnEnergyImport(coord, client, sid_int, st_uuid, cuuid))
-                entities.append(SmappeeChargingStateSensor(coord, client, sid_int, st_uuid, cuuid))
-                entities.append(
-                    SmappeeSmartChargingScheduleSensor(coord, client, sid_int, st_uuid, cuuid)
-                )
-                entities.append(
-                    SmappeeStandardChargingScheduleSensor(coord, client, sid_int, st_uuid, cuuid)
-                )
-                entities.append(SmappeeEVCCStateSensor(coord, client, sid_int, st_uuid, cuuid))
-                entities.append(SmappeeEvseStatusSensor(coord, client, sid_int, st_uuid, cuuid))
-                entities.append(
-                    ConnectorSessionEnergySensor(coord, client, sid_int, st_uuid, cuuid)
-                )
-                entities.extend(
-                    ConnectorMeasurementSensor(coord, client, sid_int, st_uuid, cuuid, description)
-                    for description in CONNECTOR_MEASUREMENTS
-                )
-
-    async_add_entities(entities, False)
+            entities.append(
+                SmappeeStandardChargingScheduleSensor(coord, client, sid_int, st_uuid, cuuid)
+            )
+            entities.append(SmappeeEVCCStateSensor(coord, client, sid_int, st_uuid, cuuid))
+            entities.append(SmappeeEvseStatusSensor(coord, client, sid_int, st_uuid, cuuid))
+            entities.append(ConnectorSessionEnergySensor(coord, client, sid_int, st_uuid, cuuid))
+            entities.extend(
+                ConnectorMeasurementSensor(coord, client, sid_int, st_uuid, cuuid, description)
+                for description in CONNECTOR_MEASUREMENTS
+            )
+    return entities
 
 
 # --------------- Bases ---------------

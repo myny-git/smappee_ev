@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter, deque
-from collections.abc import Callable, Coroutine
+from collections.abc import Coroutine
 from dataclasses import asdict, dataclass, field
 from datetime import timedelta
 import logging
@@ -25,7 +25,7 @@ from .api.errors import (
     SmappeeServerError,
 )
 from .api.output_mqtt import OutputSubscription
-from .const import DOMAIN
+from .const import DISCOVERY_INTERVAL, DOMAIN
 from .models.runtime_data import RuntimeMode, SmappeeEvConfigEntry
 from .mqtt_setup import iter_mqtt_clients
 
@@ -113,7 +113,7 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
             _LOGGER,
             name="Smappee Output Modules",
             config_entry=entry,
-            update_interval=OUTPUT_REFRESH_INTERVAL,
+            update_interval=None,  # The first successful inventory selects the polling interval.
         )
         self.sid = sid
         self.client = client
@@ -218,6 +218,9 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
         if devices is None:
             raise self._read_failed("No hardware inventory returned", True)
         data = self._parse(devices)
+        self.update_interval = (
+            OUTPUT_REFRESH_INTERVAL if self.device_identifiers else DISCOVERY_INTERVAL
+        )
         self._last_read = self.hass.loop.time()
         self._stale = False
         self._cancel_stale_timer()
@@ -284,8 +287,8 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
         task.add_done_callback(self._tasks.discard)
         return task
 
-    def retry_discovery(self, add: Callable[[OutputCoordinator], None]) -> None:
-        """Only retry failed discovery. A successful empty inventory needs no timer."""
+    def retry_discovery(self) -> None:
+        """Retry failed initial reads quickly until regular inventory polling can take over."""
         if not self.enabled:
             return
 
@@ -295,8 +298,6 @@ class OutputCoordinator(DataUpdateCoordinator[dict[OutputKey, OutputControl]]):
                 await _wait(delay)
                 await self.async_refresh()
                 if self.last_update_success:
-                    if self.enabled and self.data:
-                        add(self)
                     return
                 delay = min(delay * 2, 300)
 

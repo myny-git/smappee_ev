@@ -13,9 +13,9 @@ from .api.device_handle import SmappeeDeviceHandle
 from .api.errors import SmappeeError
 from .const import DOMAIN
 from .coordinator import SmappeeCoordinator
-from .entity import SmappeeConnectorEntity, SmappeeStationRestEntity
+from .entity import SmappeeConnectorEntity, SmappeeStationRestEntity, register_site_entities
 from .helpers import connector_percentage_setpoint, dashboard_mode, station_action_error
-from .models.runtime_data import SmappeeEvConfigEntry
+from .models.runtime_data import SmappeeEvConfigEntry, SmappeeSiteRuntime
 from .state_updates import async_write
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,66 +39,69 @@ async def async_setup_entry(
     runtime = config_entry.runtime_data
 
     entities: list[ButtonEntity] = []
-    for sid, site in runtime.sites.items():
-        for st_uuid, bucket in site.stations.items():
-            coord = bucket.station_coordinator
-            if coord is None:
-                continue
-            st_client: SmappeeDeviceHandle | None = bucket.station_client or getattr(
-                coord, "station_client", None
-            )
-            conns = {key: conn.connector_client for key, conn in bucket.connectors.items()}
+    register_site_entities(runtime, async_add_entities, _site_entities, entities)
 
-            if st_client is not None:
-                entities.append(
-                    SmappeeStationActionButton(
+
+def _site_entities(sid: int, site: SmappeeSiteRuntime) -> list[ButtonEntity]:
+    entities: list[ButtonEntity] = []
+    for st_uuid, bucket in site.stations.items():
+        coord = bucket.station_coordinator
+        if coord is None:
+            continue
+        st_client: SmappeeDeviceHandle | None = bucket.station_client or getattr(
+            coord, "station_client", None
+        )
+        conns = {key: conn.connector_client for key, conn in bucket.connectors.items()}
+
+        if st_client is not None:
+            entities.append(
+                SmappeeStationActionButton(
+                    coordinator=coord,
+                    api_client=st_client,
+                    sid=sid,
+                    station_uuid=st_uuid,
+                    action="restart_charging_station",
+                )
+            )
+
+        for cuuid, client in (conns or {}).items():
+            entities.extend(
+                [
+                    SmappeeActionButton(
                         coordinator=coord,
-                        api_client=st_client,
+                        api_client=client,
                         sid=sid,
                         station_uuid=st_uuid,
-                        action="restart_charging_station",
-                    )
-                )
-
-            for cuuid, client in (conns or {}).items():
-                entities.extend(
-                    [
-                        SmappeeActionButton(
-                            coordinator=coord,
-                            api_client=client,
-                            sid=sid,
-                            station_uuid=st_uuid,
-                            connector_uuid=cuuid,
-                            action="start_charging",
-                        ),
-                        SmappeeActionButton(
-                            coordinator=coord,
-                            api_client=client,
-                            sid=sid,
-                            station_uuid=st_uuid,
-                            connector_uuid=cuuid,
-                            action="pause_charging",
-                        ),
-                        SmappeeActionButton(
-                            coordinator=coord,
-                            api_client=client,
-                            sid=sid,
-                            station_uuid=st_uuid,
-                            connector_uuid=cuuid,
-                            action="stop_charging",
-                        ),
-                        SmappeeActionButton(
-                            coordinator=coord,
-                            api_client=client,
-                            sid=sid,
-                            station_uuid=st_uuid,
-                            connector_uuid=cuuid,
-                            action="resume_charging",
-                        ),
-                    ]
-                )
-
-    async_add_entities(entities, False)
+                        connector_uuid=cuuid,
+                        action="start_charging",
+                    ),
+                    SmappeeActionButton(
+                        coordinator=coord,
+                        api_client=client,
+                        sid=sid,
+                        station_uuid=st_uuid,
+                        connector_uuid=cuuid,
+                        action="pause_charging",
+                    ),
+                    SmappeeActionButton(
+                        coordinator=coord,
+                        api_client=client,
+                        sid=sid,
+                        station_uuid=st_uuid,
+                        connector_uuid=cuuid,
+                        action="stop_charging",
+                    ),
+                    SmappeeActionButton(
+                        coordinator=coord,
+                        api_client=client,
+                        sid=sid,
+                        station_uuid=st_uuid,
+                        connector_uuid=cuuid,
+                        action="resume_charging",
+                    ),
+                ]
+            )
+    return entities
 
 
 class SmappeeStationActionButton(SmappeeStationRestEntity, ButtonEntity):
