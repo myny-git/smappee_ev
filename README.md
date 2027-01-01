@@ -44,6 +44,13 @@ Your report helps add support for more Smappee hardware.
    [GitHub Discussions](https://github.com/myny-git/smappee_ev/discussions) or
    [Discord][discord-url] with a short list of your Smappee hardware.
 
+## What's new in 2027.1.1
+
+- Optional **RFID card** sensor per connector, which shows the card of the
+  running session. Use it to
+  [identify vehicles in EVCC](docs/EVCC.md#identify-vehicles-by-rfid-card).
+  The sensor is disabled by default.
+
 ## What's new in 2027.1.0
 
 **Requires Home Assistant 2026.12 or newer.** Update Home Assistant first.

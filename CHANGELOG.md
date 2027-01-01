@@ -9,6 +9,10 @@ where the bug report, testing notes or design discussion can be found.
 
 ## [Unreleased]
 
+## [2027.1.1] - 2027-01-01
+
+This release adds an optional RFID card sensor for charging sessions.
+
 ### Charging sessions
 
 - Add an optional **RFID card** sensor for each connector. It shows the card of
