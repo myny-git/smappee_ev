@@ -31,9 +31,8 @@ from custom_components.smappee_ev.sensor import (
     StationGridEnergyImport,
     StationPvCurrents,
     StationPvEnergyImport,
-    _nested_value,
-    _session_ts_to_datetime,
 )
+from custom_components.smappee_ev.sessions import nested_value, session_ts_to_datetime
 from tests.ha_common import mock_restore_cache_with_extra_data
 from tests.helpers import connector_sensor, site_sensor
 
@@ -405,12 +404,12 @@ def test_session_energy_sensor_uses_single_connector_energy_fallback():
 
 def test_session_helpers_ignore_empty_missing_and_invalid_values():
     assert (
-        _nested_value({"outer": {"value": ""}, "fallback": "ok"}, ("outer", "value"), ("fallback",))
+        nested_value({"outer": {"value": ""}, "fallback": "ok"}, ("outer", "value"), ("fallback",))
         == "ok"
     )
-    assert _nested_value({"outer": {}}, ("outer", "value")) is None
-    assert _session_ts_to_datetime("not-a-timestamp") is None
-    assert _session_ts_to_datetime(999_999_999_999_999_999_999) is None
+    assert nested_value({"outer": {}}, ("outer", "value")) is None
+    assert session_ts_to_datetime("not-a-timestamp") is None
+    assert session_ts_to_datetime(999_999_999_999_999_999_999) is None
 
 
 def test_session_energy_resets_statistics_at_each_session_start():

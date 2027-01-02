@@ -47,6 +47,15 @@ def led_update_brightness(properties: object) -> tuple[bool, int | None]:
     return False, None
 
 
+def coerce_float(value: object) -> float | None:
+    if isinstance(value, bool | None):
+        return None
+    if isinstance(value, int | float | str):
+        with suppress(TypeError, ValueError):
+            return float(value)
+    return None
+
+
 def charging_session_phase(
     session_state: str | None,
     status_current: str | None,

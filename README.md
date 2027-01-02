@@ -44,6 +44,12 @@ Your report helps add support for more Smappee hardware.
    [GitHub Discussions](https://github.com/myny-git/smappee_ev/discussions) or
    [Discord][discord-url] with a short list of your Smappee hardware.
 
+## What's new in 2027.1.2
+
+- New charging sessions appear promptly, also when one car charges right after
+  another. The **RFID card** and **Session energy** sensors could stay on the
+  previous session for five minutes or longer.
+
 ## What's new in 2027.1.1
 
 - Optional **RFID card** sensor per connector, which shows the card of the

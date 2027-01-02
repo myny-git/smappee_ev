@@ -377,6 +377,8 @@ class SmappeeStationCoordinator(
         self._session_refresh_unsub: CALLBACK_TYPE | None = None
         self._session_active_loop_unsub: CALLBACK_TYPE | None = None
         self._session_active_loop_interval: int | None = None
+        self._session_start_refresh_unsubs: dict[str | None, list[CALLBACK_TYPE]] = {}
+        self._paused_session_connectors: set[str | None] = set()
         self._session_final_refresh_unsubs: dict[str | None, list[CALLBACK_TYPE]] = {}
         self._session_final_refresh_scheduled: set[str | None] = set()
         self._session_refresh_lock = asyncio.Lock()
@@ -609,6 +611,7 @@ class SmappeeStationCoordinator(
 
         self._cancel_session_refresh()
         self._cancel_active_session_loop()
+        self._cancel_start_session_refreshes()
         self._cancel_final_session_refreshes()
         self._cancel_dashboard_refresh_timer()
         self._pending_schedules.clear()

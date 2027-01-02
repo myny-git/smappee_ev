@@ -7,7 +7,7 @@ from contextlib import suppress
 from datetime import datetime, timedelta
 import logging
 from time import time as _now
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import ClientError
 from homeassistant.core import CALLBACK_TYPE
@@ -17,6 +17,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from ..api.errors import SmappeeError
 from ..helpers import anonymize_uuid, charging_session_paused, charging_session_phase
 from ..models.state import ConnectorState, IntegrationData, RecentSession
+from ..sessions import find_connector_session, session_is_open
 from .base import CoordinatorMixin
 
 if TYPE_CHECKING:
@@ -25,6 +26,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 SESSION_START_REFRESH_DELAY = 20
+# Waits between further attempts while the Dashboard does not list the session yet.
+SESSION_START_RETRY_DELAYS = (40, 60)
+SESSION_RESUME_MIN_REFRESH_INTERVAL = 30
 SESSION_ACTIVE_REFRESH_INTERVAL = 5 * 60
 SESSION_PAUSED_REFRESH_INTERVAL = 15 * 60
 SESSION_MIN_REFRESH_INTERVAL = 2 * 60
@@ -38,6 +42,8 @@ class SessionTrackingMixin(CoordinatorMixin):
     _last_session_api_attempt: float
     _session_refresh_task: asyncio.Task[None] | None
     _session_refresh_unsub: CALLBACK_TYPE | None
+    _session_start_refresh_unsubs: dict[str | None, list[CALLBACK_TYPE]]
+    _paused_session_connectors: set[str | None]
     _session_active_loop_unsub: CALLBACK_TYPE | None
     _session_active_loop_interval: int | None
 
@@ -170,16 +176,33 @@ class SessionTrackingMixin(CoordinatorMixin):
             return
 
         is_active = self._is_session_active(conn)
+        was_paused = connector_uuid in self._paused_session_connectors
+        is_paused = is_active and self._is_session_paused(conn)
+        if is_paused:
+            self._paused_session_connectors.add(connector_uuid)
+        else:
+            self._paused_session_connectors.discard(connector_uuid)
+
         if is_active:
             self._cancel_connector_final_session_refreshes(connector_uuid)
             self._ensure_active_session_loop(snapshot)
 
             if not was_active:
-                self._schedule_session_refresh(
-                    f"connector {anonymize_uuid(connector_uuid) or '?'} active",
-                    delay=SESSION_START_REFRESH_DELAY,
+                # Cars can follow each other closely: the previous session's final
+                # refresh must not hold back the query for the new session.
+                self._schedule_start_session_refreshes(connector_uuid, minimum_interval=0)
+            elif (
+                was_paused
+                and not is_paused
+                and not session_is_open(self._known_session(connector_uuid))
+            ):
+                # The charger was already paused before the session itself began.
+                self._schedule_start_session_refreshes(
+                    connector_uuid, minimum_interval=SESSION_RESUME_MIN_REFRESH_INTERVAL
                 )
             return
+
+        self._cancel_connector_start_session_refreshes(connector_uuid)
 
         if was_active or self._is_session_finished(conn):
             if not self._active_session_connectors(snapshot):
@@ -234,6 +257,69 @@ class SessionTrackingMixin(CoordinatorMixin):
                 unsub()
 
         self._session_active_loop_interval = None
+
+    def _known_session(self, connector_uuid: str | None) -> dict[str, Any]:
+        """Return the connector's newest session from the last query."""
+        client = self.connector_clients.get(connector_uuid)
+        if connector_uuid is None or client is None or not self.data:
+            return {}
+        return find_connector_session(
+            self.data.recent_sessions,
+            connector_uuid,
+            client,
+            only_connector=len(self.connector_clients) == 1,
+        )[0]
+
+    def _schedule_start_session_refreshes(
+        self, connector_uuid: str | None, *, minimum_interval: float
+    ) -> None:
+        """Query a new session soon, and again while the Dashboard does not list it."""
+        self._cancel_connector_start_session_refreshes(connector_uuid)
+        if self._shutting_down:
+            return
+
+        def session_key() -> tuple[object, object]:
+            session = self._known_session(connector_uuid)
+            return session.get("id"), session.get("from")
+
+        # The list may still show the previous session as running.
+        previous = session_key()
+        retry_delays = iter(SESSION_START_RETRY_DELAYS)
+        # This list also identifies the series: a newer one replaces it.
+        unsubs: list[CALLBACK_TYPE] = []
+        self._session_start_refresh_unsubs[connector_uuid] = unsubs
+
+        async def _refresh(_now: datetime) -> None:
+            if self._session_start_refresh_unsubs.get(connector_uuid) is not unsubs:
+                return
+            unsubs.clear()
+            await self._async_refresh_recent_sessions(
+                f"connector {anonymize_uuid(connector_uuid) or '?'} active",
+                minimum_interval=minimum_interval,
+            )
+            if self._session_start_refresh_unsubs.get(connector_uuid) is not unsubs:
+                return
+            found = session_key() != previous and session_is_open(
+                self._known_session(connector_uuid)
+            )
+            delay = None if found else next(retry_delays, None)
+            if delay is None:
+                del self._session_start_refresh_unsubs[connector_uuid]
+                return
+            unsubs.append(async_call_later(self.hass, delay, _refresh))
+
+        unsubs.append(async_call_later(self.hass, SESSION_START_REFRESH_DELAY, _refresh))
+
+    def _cancel_connector_start_session_refreshes(self, connector_uuid: str | None) -> None:
+        """Cancel one connector's queries for a new session."""
+        for unsub in self._session_start_refresh_unsubs.pop(connector_uuid, []):
+            with suppress(RuntimeError, ValueError):
+                unsub()
+
+    def _cancel_start_session_refreshes(self) -> None:
+        """Cancel all queries for new sessions."""
+        for connector_uuid in list(self._session_start_refresh_unsubs):
+            self._cancel_connector_start_session_refreshes(connector_uuid)
 
     def _schedule_final_session_refreshes(self, connector_uuid: str | None) -> None:
         """Schedule final delayed refreshes after a charging session ends."""

@@ -48,6 +48,7 @@ from .helpers import (
     NO_RESET_EVIDENCE,
     ResetEvidence,
     charging_session_phase,
+    coerce_float,
     format_as_hms,
     next_total_increasing,
     safe_sum,
@@ -61,6 +62,7 @@ from .models.state import (
     SiteState,
     StationState,
 )
+from .sessions import find_connector_session, session_is_open, session_ts_to_datetime
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -223,15 +225,6 @@ def _site_state(
 def _safe_write_ha_state(entity: SensorEntity) -> None:
     if entity.platform is not None:
         entity.async_write_ha_state()
-
-
-def _coerce_float(value: object) -> float | None:
-    if isinstance(value, bool | None):
-        return None
-    if isinstance(value, int | float | str):
-        with suppress(TypeError, ValueError):
-            return float(value)
-    return None
 
 
 class _RestoredTotalSensor(Protocol):
@@ -464,7 +457,7 @@ def _total_increasing_value(entity: _RestoredTotalSensor, candidate: object) -> 
     last = entity._last_value
     value, entity._reset_evidence = next_total_increasing(
         last,
-        _coerce_float(candidate),
+        coerce_float(candidate),
         received=entity._measurement_received,
         reset_evidence=entity._reset_evidence,
     )
@@ -483,7 +476,7 @@ async def _async_restore_last_total_value(sensor: _RestoredTotalSensor) -> None:
     last = await sensor.async_get_last_sensor_data()
     if last is None or last.native_value is None:
         return
-    restored_value = _coerce_float(last.native_value)
+    restored_value = coerce_float(last.native_value)
     if restored_value is not None:
         sensor._last_value = restored_value
 
@@ -1352,41 +1345,6 @@ class SmappeeEvseStatusSensor(SmappeeConnectorMqttEntity, RestoreSensor):
             _safe_write_ha_state(self)
 
 
-def _session_ts_to_datetime(value: object) -> datetime | None:
-    """Convert session timestamps that may be seconds or milliseconds."""
-    ts = _coerce_float(value)
-    if ts is None:
-        return None
-    if abs(ts) > 10_000_000_000:
-        ts /= 1000
-    with suppress(OSError, OverflowError, ValueError):
-        return datetime.fromtimestamp(ts, tz=UTC)
-    return None
-
-
-def _nested_value(data: dict[str, Any], *paths: tuple[str, ...]) -> object:
-    for path in paths:
-        cur: object = data
-        for key in path:
-            if not isinstance(cur, dict) or key not in cur:
-                cur = None
-                break
-            cur = cur[key]
-        if cur not in (None, ""):
-            return cur
-    return None
-
-
-def _newest_session(sessions: list[dict[str, Any]]) -> dict[str, Any]:
-    """Return the session that started last; the API order decides only ties."""
-
-    def started(session: dict[str, Any]) -> float:
-        start = _session_ts_to_datetime(session.get("from"))
-        return start.timestamp() if start is not None else float("-inf")
-
-    return max(sessions, key=started)
-
-
 class ConnectorSessionEntity(SmappeeConnectorEntity):
     """Find the recent cloud charging session that belongs to this connector."""
 
@@ -1399,86 +1357,15 @@ class ConnectorSessionEntity(SmappeeConnectorEntity):
             "explicit entity update", minimum_interval=SESSION_EXPLICIT_MIN_REFRESH_INTERVAL
         )
 
-    def _session_matches_connector(self, session: dict[str, Any]) -> bool:
-        connector_uuid = str(self.connector_uuid)
-        smart_device_id = str(self.api_client.smart_device_id)
-        connector_number = str(self.api_client.connector_number or "")
-        raw_station_serial = self.api_client.charging_station_serial or self.api_client.serial
-        station_serial = str(raw_station_serial) if raw_station_serial else ""
-
-        uuid_value = _nested_value(
-            session,
-            ("connectorUuid",),
-            ("connectorUUID",),
-            ("smartDeviceUuid",),
-            ("smartDeviceUUID",),
-            ("deviceUuid",),
-            ("deviceUUID",),
-            ("connector", "uuid"),
-            ("smartDevice", "uuid"),
-            ("device", "uuid"),
-        )
-        if uuid_value is not None and str(uuid_value) == connector_uuid:
-            return True
-
-        id_value = _nested_value(
-            session,
-            ("connectorId",),
-            ("connectorID",),
-            ("smartDeviceId",),
-            ("smartDeviceID",),
-            ("deviceId",),
-            ("deviceID",),
-            ("connector", "id"),
-            ("smartDevice", "id"),
-            ("device", "id"),
-        )
-        if id_value is not None and str(id_value) == smart_device_id:
-            return True
-
-        number_value = _nested_value(
-            session,
-            ("connectorNumber",),
-            ("connector", "number"),
-            ("connector", "position"),
-            ("position",),
-            ("controller", "position"),
-            ("controller", "label"),
-        )
-        serial_value = _nested_value(
-            session,
-            ("chargingStationSerial",),
-            ("stationSerial",),
-            ("serialNumber",),
-            ("chargingStation", "serialNumber"),
-            ("chargingStation", "serial"),
-            ("station", "serialNumber"),
-            ("station", "serial"),
-        )
-        return (
-            number_value is not None
-            and bool(connector_number)
-            and str(number_value) == connector_number
-            and (
-                serial_value is None
-                or (bool(station_serial) and str(serial_value) == station_serial)
-            )
-        )
-
     def _active_session_match(self) -> tuple[dict[str, Any], bool]:
         if not self.coordinator.data:
             return {}, False
-        sessions: object = self.coordinator.data.recent_sessions
-        if not isinstance(sessions, list):
-            return {}, False
-        sessions = [session for session in sessions if isinstance(session, dict)]
-        matched = [session for session in sessions if self._session_matches_connector(session)]
-        if matched:
-            return _newest_session(matched), True
-        with_energy = [session for session in sessions if "energy" in session]
-        if len(self.coordinator.connector_clients) == 1 and with_energy:
-            return _newest_session(with_energy), False
-        return {}, False
+        return find_connector_session(
+            self.coordinator.data.recent_sessions,
+            str(self.connector_uuid),
+            self.api_client,
+            only_connector=len(self.coordinator.connector_clients) == 1,
+        )
 
 
 class ConnectorSessionEnergySensor(ConnectorSessionEntity, RestoreSensor):
@@ -1520,7 +1407,7 @@ class ConnectorSessionEnergySensor(ConnectorSessionEntity, RestoreSensor):
         await super().async_added_to_hass()
         last_data = await self.async_get_last_sensor_data()
         last_state = await self.async_get_last_state()
-        energy = _coerce_float(last_data.native_value) if last_data else None
+        energy = coerce_float(last_data.native_value) if last_data else None
         raw_reset = (
             last_state.attributes.get(SensorEntityStateAttribute.LAST_RESET) if last_state else None
         )
@@ -1541,13 +1428,13 @@ class ConnectorSessionEnergySensor(ConnectorSessionEntity, RestoreSensor):
         session, matched = self._active_session_match()
         reported = self._reported_session
         if reported is not None:
-            start = _session_ts_to_datetime(session.get("from"))
-            reported_start = _session_ts_to_datetime(reported[0].get("from"))
+            start = session_ts_to_datetime(session.get("from"))
+            reported_start = session_ts_to_datetime(reported[0].get("from"))
             if start is not None and reported_start is not None:
                 if start < reported_start:
                     return reported
-                energy = _coerce_float(session.get("energy"))
-                reported_energy = _coerce_float(reported[0].get("energy"))
+                energy = coerce_float(session.get("energy"))
+                reported_energy = coerce_float(reported[0].get("energy"))
                 if start == reported_start and reported_energy is not None:
                     if energy is None:
                         # A record without energy must not erase the reference
@@ -1581,14 +1468,14 @@ class ConnectorSessionEnergySensor(ConnectorSessionEntity, RestoreSensor):
         Without it, long-term statistics read the drop to zero at a new session
         as negative consumption.
         """
-        return _session_ts_to_datetime(self._active_session_data.get("from"))
+        return session_ts_to_datetime(self._active_session_data.get("from"))
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the sensor."""
         session, connector_matched = self._session_to_report()
-        queried_at = _session_ts_to_datetime(
+        queried_at = session_ts_to_datetime(
             self.coordinator.session_queried_at(str(self.connector_uuid))
         )
         attrs: dict[str, Any] = {
@@ -1612,8 +1499,8 @@ class ConnectorSessionEnergySensor(ConnectorSessionEntity, RestoreSensor):
             excluded |= {"from", "to"}
         attrs.update({k: v for k, v in session.items() if k not in excluded})
 
-        start_time = _session_ts_to_datetime(session.get("from"))
-        end_time = _session_ts_to_datetime(session.get("to"))
+        start_time = session_ts_to_datetime(session.get("from"))
+        end_time = session_ts_to_datetime(session.get("to"))
 
         if connector_matched:
             attrs["session_started_at"] = start_time.isoformat() if start_time else None
@@ -1667,11 +1554,7 @@ class ConnectorSessionRfidSensor(ConnectorSessionEntity, SensorEntity):
             # MQTT reports the end before the Dashboard session list does.
             return None
         session = self._active_session_match()[0]
-        status = session.get("status")
-        if isinstance(status, str) and status.strip():
-            if charging_session_phase(status, None, None) == "finished":
-                return None
-        elif session.get("to"):
+        if not session_is_open(session):
             return None
         card = session.get("rfid")
         if isinstance(card, bool) or not isinstance(card, str | int):

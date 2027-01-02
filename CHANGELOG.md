@@ -9,6 +9,17 @@ where the bug report, testing notes or design discussion can be found.
 
 ## [Unreleased]
 
+## [2027.1.2] - 2027-01-02
+
+This release fixes charging sessions that appeared too late.
+
+### Charging sessions
+
+- Fetch a new charging session promptly, also when it starts right after the
+  previous one. The **RFID card** and **Session energy** sensors could stay on
+  the previous session for five minutes or longer
+  ([Discussion #382](https://github.com/myny-git/smappee_ev/discussions/382)).
+
 ## [2027.1.1] - 2027-01-01
 
 This release adds an optional RFID card sensor for charging sessions.

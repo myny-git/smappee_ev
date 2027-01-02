@@ -53,9 +53,11 @@ Each due REST refresh fetches a new list, while skipped checks retain the curren
 MQTT state. Settings changed outside Home Assistant without a matching MQTT update
 can take about 30 minutes to appear when MQTT is healthy.
 
-Recent charging sessions retain their separate schedule: every 5 minutes while
-active, every 15 minutes when all active sessions are paused, and final checks
-after 30 seconds, 2 minutes and 5 minutes when a session ends.
+Recent charging sessions retain their separate schedule: 20 seconds after a
+session starts, every 5 minutes while active, every 15 minutes when all active
+sessions are paused, and final checks after 30 seconds, 2 minutes and 5 minutes
+when a session ends. If the Dashboard does not list a new session yet, Smappee EV
+checks again 1 and 2 minutes after the start.
 
 ### Hardware discovery
 
